@@ -1,4 +1,4 @@
-#region Fichiers restants d'un logiciel désinstallé : supprimés d'office, seulement dans un dossier que plus rien n'utilise
+﻿#region Fichiers restants d'un logiciel désinstallé : supprimés d'office, seulement dans un dossier que plus rien n'utilise
 # Lancé sans question (choix du technicien) après une désinstallation réussie (AppLeftoversNow), ou à l'analyse pour une
 # ligne de logiciel déjà réparé ou désinstallé qui n'est plus installé (AppLeftovers). Suppression définitive.
 # Garde-fous, dans le script administrateur (« rien à faire », code 10, dès que l'un manque) :
@@ -15,6 +15,9 @@
 $AppLeftoverScript = $AppFinderScript + @'
 
 if (-not (Get-Variable AfterUninstall -ErrorAction SilentlyContinue)) { $AfterUninstall = $false }
+# Chemin refusé par Windows (guillemet mal fermé, caractère interdit dans une valeur lue sur le poste) : la ligne en
+# cause est jointe au message, pour la retrouver dans le journal.
+trap [ArgumentException] { throw "$($_.Exception.Message) (ligne : $("$($_.InvocationInfo.Line)".Trim()))" }
 $rootRx = '^[A-Za-z]:\\(Program Files( \(x86\))?|ProgramData|Users\\[^\\]+\\AppData\\(Local|Roaming)(\\Programs)?)\\'
 $sharedRx = '^(Common Files|WindowsApps|ModifiableWindowsApps|Microsoft.*|Windows.*|Internet Explorer|dotnet|Package Cache|Packages|Temp|Programs|Reference Assemblies|MSBuild|Uninstall Information|InstallShield Installation Information|regid\..*|Application Data|Desktop|Documents|Downloads|Start Menu|Templates|Comms|ConnectedDevicesPlatform|CrashDumps|D3DSCache|PlaceholderTileLogoFolder|Publishers|SquirrelTemp|USOShared|USOPrivate|ssh|Intel|NVIDIA|NVIDIA Corporation|AMD|Realtek|Mozilla|Google|Steam|XPhare|Application Verifier|Windows Kits|IIS|IIS Express|Npcap|WinPcap|Oracle|Java|Adobe|Apple|Dell|HP|Hewlett-Packard|Lenovo|Package Store)$'
 $genericRx = '^(\d[\d.]*|bin|dll|x64|x86|lib|app|apps|application|common|core|data|tools|client|resources|release|support|service|services|update|runtime|program|programs|plugins|modules)$'
@@ -25,8 +28,12 @@ $recentDays = 7
 function Exit-Nothing([string]$Why) { Write-Host "$Why : rien supprimé"; exit 10 }
 
 $norm = { param($p) ([Environment]::ExpandEnvironmentVariables("$p".Trim().Trim('"')) -replace '/', '\').TrimEnd('\').ToLower() }
-$exeOf = { param($cmd) $c = "$cmd".Trim(); if ($c -match '^"([^"]+)"') { $Matches[1] } else { $c -replace '^(.+?\.(exe|dll|sys|cmd|bat))\b.*$', '$1' } }
-$dirOf = { param($p) if ("$p" -match '\\') { Split-Path "$p" -Parent } }
+# Programme d'une commande. Valeur mal formée (guillemet non fermé, caractère interdit dans un chemin) : ignorée,
+# Split-Path et Test-Path la refuseraient et arrêteraient tout le script.
+$exeOf = { param($cmd) $c = "$cmd".Trim(); $e = if ($c -match '^"([^"]+)"') { $Matches[1] } else { $c -replace '^(.+?\.(exe|dll|sys|cmd|bat))\b.*$', '$1' }
+           $e = "$e".Trim().Trim('"'); if ($e -match '[<>|"\x00-\x1f]') { '' } else { $e } }
+$dirOf = { param($p) if ("$p" -match '\\') { try { Split-Path "$p" -Parent } catch { $null } } }
+$exists = { param($p) try { $p -and (Test-Path -LiteralPath $p) } catch { $false } }
 $isRoot = { param($p) $m = [regex]::Match("$p\", $rootRx, 'IgnoreCase'); $m.Success -and $m.Length -eq "$p\".Length }
 $inside = { param($p, $d) $p -and ($p -eq $d -or $p.StartsWith("$d\")) }
 $squash = { param($s) ("$s" -replace '[\s_\-\.\(\)]', '').ToLower() }
@@ -71,14 +78,14 @@ $svcs = @(@(Get-CimInstance Win32_Service -ErrorAction SilentlyContinue) + @(Get
 $tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | ForEach-Object {
     $t = $_
     # Seulement les programmes qui existent encore : une tâche orpheline ne garde pas le dossier.
-    $p = @(foreach ($a in $t.Actions) { $e = & $exeOf ([Environment]::ExpandEnvironmentVariables("$($a.Execute)")); if ($e -and (Test-Path -LiteralPath $e)) { & $norm $e } })
+    $p = @(foreach ($a in $t.Actions) { $e = & $exeOf ([Environment]::ExpandEnvironmentVariables("$($a.Execute)")); if (& $exists $e) { & $norm $e } })
     $targs = (@($t.Actions | ForEach-Object { [Environment]::ExpandEnvironmentVariables("$($_.Arguments)") }) -join ' ').ToLower()
     [pscustomobject]@{ Task = $t; Paths = @($p | Where-Object { $_ }); Args = $targs; Off = ("$($t.State)" -eq 'Disabled') } })
 $runs = @(foreach ($k in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'Registry::HKEY_USERS\*\Software\Microsoft\Windows\CurrentVersion\Run') {
-    foreach ($item in @(Get-ItemProperty $k -ErrorAction SilentlyContinue)) { foreach ($p in $item.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' }) { [Environment]::ExpandEnvironmentVariables("$($p.Value)").ToLower() } } })
+    foreach ($item in @(Get-ItemProperty $k -ErrorAction SilentlyContinue)) { foreach ($p in $item.PSObject.Properties | Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' }) { [Environment]::ExpandEnvironmentVariables("$($p.Value)").ToLower() } } })
 $shell = New-Object -ComObject WScript.Shell
 $links = @(@(foreach ($d in "$env:ProgramData\Microsoft\Windows\Start Menu", "$env:APPDATA\Microsoft\Windows\Start Menu", "$env:PUBLIC\Desktop", [Environment]::GetFolderPath('Desktop')) {
-    Get-ChildItem -LiteralPath $d -Filter *.lnk -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { try { $l = $shell.CreateShortcut($_.FullName).TargetPath; if ($l -and (Test-Path -LiteralPath $l)) { & $norm $l } } catch { } } }) | Where-Object { $_ })
+    Get-ChildItem -LiteralPath $d -Filter *.lnk -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { try { $l = $shell.CreateShortcut($_.FullName).TargetPath; if (& $exists $l) { & $norm $l } } catch { } } }) | Where-Object { $_ })
 
 # Raison pour laquelle un dossier n'est pas libre, ou $null.
 function Get-BusyReason([string]$Folder) {
@@ -159,10 +166,14 @@ function Request-LeftoverRemoval([string]$Target, [string]$Theme, [switch]$After
     if (-not (Test-Path -LiteralPath (Split-Path $Target -Parent) -PathType Container)) { return }
     $id = if ($AfterUninstall) { 'AppLeftoversNow' } else { 'AppLeftovers' }
     $same = { param($j) $j.Id -like 'AppLeftovers*' -and $j.Arg -eq $Target }
+    # Une seule tentative par séance et par cible, réussie ou non : un échec n'est plus relancé à chaque analyse.
+    if (-not $script:LeftoverTried) { $script:LeftoverTried = @{} }
+    if ($script:LeftoverTried.ContainsKey($Target)) { return }
     if ($script:DiagDone.ContainsKey("AppLeftovers|$Target") -or $script:DiagDone.ContainsKey("AppLeftoversNow|$Target") -or @($script:DiagQueue | Where-Object { & $same $_ }).Count -or @($script:DiagRunning | Where-Object { & $same $_ }).Count) { return }
     $leaf = Get-ArgLeaf $Target
     Write-Log "  Fichiers restants de $leaf : suppression mise en file"
     if ($SelfTest) { return }
+    $script:LeftoverTried[$Target] = Get-Date
     Add-DiagJob @{ Kind = 'Fix'; Id = $id; Theme = $Theme; Arg = $Target; RowLabel = "Restes de $leaf"; Name = "$($DiagFixes[$id].Label) · $leaf"; Confirmed = $true; Quiet = $true; Chain = $true }
 }
 #endregion

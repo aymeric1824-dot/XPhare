@@ -1,8 +1,8 @@
 {
-    "version":  "2026.12.08.4",
+    "version":  "2026.12.08.5",
     "fichier":  "XPhare.ps1",
-    "sha256":  "1CC53690D8F9A4E6A1E8323A32B2473FEA1416D61DB955F5B825FF3B267C1466",
+    "sha256":  "751D99945387631274ACD4511560FC7022E4DE7C6E7918A009A8E81C3A5C6AD6",
     "date":  "2026-12-08",
     "signe":  false,
-    "notes":  "Diagnostic plus fluide : les analyses demandées pendant une autre partent en file au lieu d\u0027être refusées, les boutons ne se grisent plus et la page ne se redessine plus à chaque clic ; la réparation automatique ne bloque plus les autres corrections et saute les étapes déjà faites. Nouveau bloc « À traiter » en tête (corrigeables en un clic, puis à faire à la main) et filtre « Masquer les points OK ». Thèmes serveur proposés seulement sur un vrai serveur."
+    "notes":  "Corrections après audit : « Programmes au démarrage » s\u0027ouvre de nouveau (il plantait à chaque fois), « Supprimer les fichiers restants » ne s\u0027arrête plus sur un chemin mal formé et n\u0027est plus relancé en boucle, une même réparation n\u0027est plus faite deux fois de suite, une analyse en attente ne démarre plus pendant une question, pas de redémarrage automatique si la reprise n\u0027a pas pu être enregistrée, correction bloquée libérée, analyse incomplète signalée au lieu d\u0027un faux « rien à signaler », recherche plus fluide."
 }

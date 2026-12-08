@@ -112,6 +112,7 @@ function Invoke-UpdateLoopNext($Queue) {
         return
     }
     Save-ResumeState @($todo | ForEach-Object { Get-ItemKey $_ }) $true
+    if (-not $script:ResumeSaved) { Write-Log 'Mises à jour · redémarrage automatique annulé : la reprise n''a pas pu être enregistrée (redémarrer puis relancer l''outil à la main)' 'ERROR'; return }
     Write-Log "Mises à jour · redémarrage automatique dans 30 secondes, passage $($script:LoopRound) sur $UpdateLoopMax à l'ouverture de session."
     & shutdown.exe /r /t 30 /c "XPhare : mises a jour, passage $($script:LoopRound) sur $UpdateLoopMax apres le redemarrage"
     if ($LASTEXITCODE -ne 0) { Show-Toast 'Redémarrage refusé par Windows : redémarrer à la main' 'warn' }
@@ -140,7 +141,8 @@ function Request-Resume($Queue) {
     $r = Show-ChoiceDialog 'Redémarrage nécessaire' "$($reasons -join ' · '). L'outil se relancera à l'ouverture de session de $who pour continuer (ou au prochain lancement)." $groups
     if (-not $r) { Write-Log 'Reprise après redémarrage refusée.'; return }
     Save-ResumeState @($choices | Where-Object { $r[$_.Key] } | ForEach-Object Key) $r['::check']
-    if ($r['::reboot']) {
+    if ($r['::reboot'] -and -not $script:ResumeSaved) { Show-XMessage "La reprise n'a pas pu être enregistrée (voir le journal) : le poste n'est pas redémarré.`n`nRedémarrer à la main, puis relancer l'outil pour continuer." 'XPhare · Redémarrage' 'OK' 'Warning' | Out-Null }
+    elseif ($r['::reboot']) {
         Write-Log 'Redémarrage du poste dans 15 secondes.'
         & shutdown.exe /r /t 15 /c 'XPhare : redemarrage, la preparation reprendra a l''ouverture de session'
         if ($LASTEXITCODE -ne 0) { Show-Toast 'Redémarrage refusé par Windows : redémarrer à la main' 'warn' }
@@ -218,7 +220,8 @@ function Save-ResumeState([string[]]$Keys, [bool]$Check, [switch]$Running) {
         New-Item -ItemType Directory -Path (Split-Path $ResumeFile) -Force -ErrorAction SilentlyContinue | Out-Null
         [IO.File]::WriteAllText($ResumeFile, ($state | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
     }
-    catch { Write-Log "Reprise non enregistrée : $($_.Exception.Message)" 'WARN'; Show-Toast 'Reprise non enregistrée : relancer l''outil à la main après le redémarrage' 'warn'; return }
+    catch { $script:ResumeSaved = $false; Write-Log "Reprise non enregistrée : $($_.Exception.Message)" 'WARN'; Show-Toast 'Reprise non enregistrée : relancer l''outil à la main après le redémarrage' 'warn'; return }
+    $script:ResumeSaved = $true
     # Supprimable par le compte de la session même si l'outil tourne avec un autre compte (sinon reprise en boucle).
     Grant-SessionAccess $ResumeFile
     if (Register-ResumeTask) {
@@ -233,7 +236,7 @@ function Save-ResumeState([string[]]$Keys, [bool]$Check, [switch]$Running) {
         if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
         Set-ItemProperty -Path $k -Name 'XPhare_Reprise' -Value (New-ResumeLauncher)
     }
-    catch { Write-Log "  Relance automatique non programmée : $($_.Exception.Message)" 'WARN' }
+    catch { $script:ResumeSaved = $false; Write-Log "  Relance automatique non programmée : $($_.Exception.Message)" 'WARN' }
     if (Test-ToolOnKey) { Write-Log '  Outil lancé depuis la clé : la laisser branchée pendant le redémarrage. Si elle change de lettre, la relance la retrouve ; sans clé, un message le dit à l''ouverture de session.' }
     if ($Running) { $script:RunResume = $state; Write-Log 'Panier mémorisé : s''il est interrompu par un redémarrage, la suite reprendra à l''ouverture de session.' }
     else { Write-Log "Reprise après redémarrage enregistrée : $($Keys.Count) élément(s)." }

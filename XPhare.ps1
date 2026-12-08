@@ -46,7 +46,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 #region Version publiée
 # Numéro de la version publiée sur GitHub (aaaa.mm.jj, puis .2, .3… pour une deuxième version le même jour).
 # Changé seulement par Publier.ps1, jamais à la main : il est comparé à celui du manifeste en ligne.
-$ReleaseVersion = '2026.12.08.4'
+$ReleaseVersion = '2026.12.08.5'
 # Manifeste de la dernière version publiée (numéro, fichier, empreinte SHA-256), écrit par Publier.ps1.
 # Le catalogue peut en donner un autre (Réglage;MiseAJour;https://…) ou couper la vérification (Réglage;MiseAJour;Non).
 $UpdateManifestUrl = 'https://raw.githubusercontent.com/aymeric1824-dot/XPhare/main/version.json'
@@ -922,7 +922,7 @@ function Wait-Ui([hashtable]$State, [scriptblock]$Until, [int]$Ms = 40) {
     $tm.Add_Tick({
         param($s)
         $x = $s.Tag
-        $done = try { & $x.Until $x.State } catch { $true }
+        $done = try { & $x.Until $x.State } catch { Write-Log "Attente interrompue sur une erreur : $($_.Exception.Message)" 'ERROR'; $true }
         if ($done) { $s.Stop(); $x.Frame.Continue = $false }
     })
     $tm.Start()
@@ -972,7 +972,10 @@ function Invoke-InBackground([string[]]$Functions, [hashtable]$Variables, [scrip
     try {
         $h = $ps.BeginInvoke()
         Wait-Ui -State @{ H = $h } -Until { param($st) $st.H.IsCompleted }
-        $ps.EndInvoke($h)
+        $out = $ps.EndInvoke($h)
+        $script:LastBackgroundErrors = $ps.Streams.Error.Count
+        $script:LastBackgroundError = if ($ps.Streams.Error.Count) { "$($ps.Streams.Error[0])" } else { '' }
+        $out
     }
     finally { $ps.Dispose(); $rs.Dispose() }
 }
@@ -7166,7 +7169,7 @@ function Find-XApp([string]$Target) {
         if ($path -notmatch '\\' -and $Target -match '\.exe$') {
             $owners = @(foreach ($a in $apps) {
                 $loc = "$($a.InstallLocation)".Trim('"').TrimEnd('\')
-                if ($loc.Length -le 3 -or -not (Test-Path -LiteralPath $loc)) { continue }
+                if ($loc.Length -le 3 -or -not $(try { Test-Path -LiteralPath $loc } catch { $false })) { continue }
                 $f = @(Get-ChildItem -LiteralPath $loc -Filter $Target -File -Recurse -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 1)
                 if ($f.Count) { $a }
             })
@@ -7185,7 +7188,7 @@ function Find-XApp([string]$Target) {
             $loc = "$($_.InstallLocation)".Trim('"').TrimEnd('\')
             $loc.Length -gt 3 -and "$dir\".StartsWith("$loc\", [StringComparison]::OrdinalIgnoreCase) -and ($loc -eq $dir -or @(($loc -replace $root, '') -split '\\' | Where-Object { $_ }).Count -ge 2 -or @($locs | Where-Object { "$_\" -like "$loc\*" }).Count -eq 1) } |
             Sort-Object { "$($_.InstallLocation)".Length } -Descending)
-        if (-not $hit.Count) { $hit = @($apps | Where-Object { $_.DisplayIcon -and $_.DisplayIcon -notmatch 'Package Cache|Installer\\' -and (Split-Path ($_.DisplayIcon.Trim('"') -replace ',-?\d+$', '') -Parent) -eq $dir }) }
+        if (-not $hit.Count) { $hit = @($apps | Where-Object { $_.DisplayIcon -and $_.DisplayIcon -notmatch 'Package Cache|Installer\\' -and $(try { Split-Path (($_.DisplayIcon.Trim('"') -replace ',-?\d+$', '').Trim('"')) -Parent } catch { '' }) -eq $dir }) }
         if ($hit.Count) { return $hit[0] }
         # Dossiers du chemin, du plus profond au plus proche : un seul logiciel doit correspondre. Le premier dossier
         # (éditeur ou produit) ne désigne un logiciel que si son nom est celui du dossier, à la version près
@@ -11530,7 +11533,12 @@ function Invoke-AutoRepair([string]$Theme, [string]$Label) {
         # Étape arrêtée par le technicien : la réparation automatique s'arrête là (il ne veut pas continuer).
         if ($script:LastFixOutcome -eq 'échec' -and "$script:LastFixText" -match 'Arrêté par le technicien') { break }
         if ($canCheck -and -not $DiagFixes[$s].AskReboot) {
+            $t0 = if ($script:DiagResults.Contains($Theme)) { $script:DiagResults[$Theme].Time }
             Invoke-DiagTheme $Theme
+            if (-not $script:DiagResults.Contains($Theme) -or $script:DiagResults[$Theme].Time -eq $t0) {
+                Write-Log "  Réparation automatique arrêtée après « $($DiagFixes[$s].Label) » : nouvelle analyse en attente (une autre tournait), à relancer si le point reste"
+                break
+            }
             $now = @(if ($script:DiagResults.Contains($Theme)) { $script:DiagResults[$Theme].Rows | Where-Object Label -eq $Label })
             if (-not $now.Count -or $now[0].State -eq 'ok') {
                 Save-RowFix $Theme $Label
@@ -11783,6 +11791,9 @@ function Test-RowFixedThisSession($Row, [string]$Theme) {
 $AppLeftoverScript = $AppFinderScript + @'
 
 if (-not (Get-Variable AfterUninstall -ErrorAction SilentlyContinue)) { $AfterUninstall = $false }
+# Chemin refusé par Windows (guillemet mal fermé, caractère interdit dans une valeur lue sur le poste) : la ligne en
+# cause est jointe au message, pour la retrouver dans le journal.
+trap [ArgumentException] { throw "$($_.Exception.Message) (ligne : $("$($_.InvocationInfo.Line)".Trim()))" }
 $rootRx = '^[A-Za-z]:\\(Program Files( \(x86\))?|ProgramData|Users\\[^\\]+\\AppData\\(Local|Roaming)(\\Programs)?)\\'
 $sharedRx = '^(Common Files|WindowsApps|ModifiableWindowsApps|Microsoft.*|Windows.*|Internet Explorer|dotnet|Package Cache|Packages|Temp|Programs|Reference Assemblies|MSBuild|Uninstall Information|InstallShield Installation Information|regid\..*|Application Data|Desktop|Documents|Downloads|Start Menu|Templates|Comms|ConnectedDevicesPlatform|CrashDumps|D3DSCache|PlaceholderTileLogoFolder|Publishers|SquirrelTemp|USOShared|USOPrivate|ssh|Intel|NVIDIA|NVIDIA Corporation|AMD|Realtek|Mozilla|Google|Steam|XPhare|Application Verifier|Windows Kits|IIS|IIS Express|Npcap|WinPcap|Oracle|Java|Adobe|Apple|Dell|HP|Hewlett-Packard|Lenovo|Package Store)$'
 $genericRx = '^(\d[\d.]*|bin|dll|x64|x86|lib|app|apps|application|common|core|data|tools|client|resources|release|support|service|services|update|runtime|program|programs|plugins|modules)$'
@@ -11793,8 +11804,12 @@ $recentDays = 7
 function Exit-Nothing([string]$Why) { Write-Host "$Why : rien supprimé"; exit 10 }
 
 $norm = { param($p) ([Environment]::ExpandEnvironmentVariables("$p".Trim().Trim('"')) -replace '/', '\').TrimEnd('\').ToLower() }
-$exeOf = { param($cmd) $c = "$cmd".Trim(); if ($c -match '^"([^"]+)"') { $Matches[1] } else { $c -replace '^(.+?\.(exe|dll|sys|cmd|bat))\b.*$', '$1' } }
-$dirOf = { param($p) if ("$p" -match '\\') { Split-Path "$p" -Parent } }
+# Programme d'une commande. Valeur mal formée (guillemet non fermé, caractère interdit dans un chemin) : ignorée,
+# Split-Path et Test-Path la refuseraient et arrêteraient tout le script.
+$exeOf = { param($cmd) $c = "$cmd".Trim(); $e = if ($c -match '^"([^"]+)"') { $Matches[1] } else { $c -replace '^(.+?\.(exe|dll|sys|cmd|bat))\b.*$', '$1' }
+           $e = "$e".Trim().Trim('"'); if ($e -match '[<>|"\x00-\x1f]') { '' } else { $e } }
+$dirOf = { param($p) if ("$p" -match '\\') { try { Split-Path "$p" -Parent } catch { $null } } }
+$exists = { param($p) try { $p -and (Test-Path -LiteralPath $p) } catch { $false } }
 $isRoot = { param($p) $m = [regex]::Match("$p\", $rootRx, 'IgnoreCase'); $m.Success -and $m.Length -eq "$p\".Length }
 $inside = { param($p, $d) $p -and ($p -eq $d -or $p.StartsWith("$d\")) }
 $squash = { param($s) ("$s" -replace '[\s_\-\.\(\)]', '').ToLower() }
@@ -11839,14 +11854,14 @@ $svcs = @(@(Get-CimInstance Win32_Service -ErrorAction SilentlyContinue) + @(Get
 $tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | ForEach-Object {
     $t = $_
     # Seulement les programmes qui existent encore : une tâche orpheline ne garde pas le dossier.
-    $p = @(foreach ($a in $t.Actions) { $e = & $exeOf ([Environment]::ExpandEnvironmentVariables("$($a.Execute)")); if ($e -and (Test-Path -LiteralPath $e)) { & $norm $e } })
+    $p = @(foreach ($a in $t.Actions) { $e = & $exeOf ([Environment]::ExpandEnvironmentVariables("$($a.Execute)")); if (& $exists $e) { & $norm $e } })
     $targs = (@($t.Actions | ForEach-Object { [Environment]::ExpandEnvironmentVariables("$($_.Arguments)") }) -join ' ').ToLower()
     [pscustomobject]@{ Task = $t; Paths = @($p | Where-Object { $_ }); Args = $targs; Off = ("$($t.State)" -eq 'Disabled') } })
 $runs = @(foreach ($k in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'Registry::HKEY_USERS\*\Software\Microsoft\Windows\CurrentVersion\Run') {
-    foreach ($item in @(Get-ItemProperty $k -ErrorAction SilentlyContinue)) { foreach ($p in $item.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' }) { [Environment]::ExpandEnvironmentVariables("$($p.Value)").ToLower() } } })
+    foreach ($item in @(Get-ItemProperty $k -ErrorAction SilentlyContinue)) { foreach ($p in $item.PSObject.Properties | Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' }) { [Environment]::ExpandEnvironmentVariables("$($p.Value)").ToLower() } } })
 $shell = New-Object -ComObject WScript.Shell
 $links = @(@(foreach ($d in "$env:ProgramData\Microsoft\Windows\Start Menu", "$env:APPDATA\Microsoft\Windows\Start Menu", "$env:PUBLIC\Desktop", [Environment]::GetFolderPath('Desktop')) {
-    Get-ChildItem -LiteralPath $d -Filter *.lnk -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { try { $l = $shell.CreateShortcut($_.FullName).TargetPath; if ($l -and (Test-Path -LiteralPath $l)) { & $norm $l } } catch { } } }) | Where-Object { $_ })
+    Get-ChildItem -LiteralPath $d -Filter *.lnk -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { try { $l = $shell.CreateShortcut($_.FullName).TargetPath; if (& $exists $l) { & $norm $l } } catch { } } }) | Where-Object { $_ })
 
 # Raison pour laquelle un dossier n'est pas libre, ou $null.
 function Get-BusyReason([string]$Folder) {
@@ -11927,10 +11942,14 @@ function Request-LeftoverRemoval([string]$Target, [string]$Theme, [switch]$After
     if (-not (Test-Path -LiteralPath (Split-Path $Target -Parent) -PathType Container)) { return }
     $id = if ($AfterUninstall) { 'AppLeftoversNow' } else { 'AppLeftovers' }
     $same = { param($j) $j.Id -like 'AppLeftovers*' -and $j.Arg -eq $Target }
+    # Une seule tentative par séance et par cible, réussie ou non : un échec n'est plus relancé à chaque analyse.
+    if (-not $script:LeftoverTried) { $script:LeftoverTried = @{} }
+    if ($script:LeftoverTried.ContainsKey($Target)) { return }
     if ($script:DiagDone.ContainsKey("AppLeftovers|$Target") -or $script:DiagDone.ContainsKey("AppLeftoversNow|$Target") -or @($script:DiagQueue | Where-Object { & $same $_ }).Count -or @($script:DiagRunning | Where-Object { & $same $_ }).Count) { return }
     $leaf = Get-ArgLeaf $Target
     Write-Log "  Fichiers restants de $leaf : suppression mise en file"
     if ($SelfTest) { return }
+    $script:LeftoverTried[$Target] = Get-Date
     Add-DiagJob @{ Kind = 'Fix'; Id = $id; Theme = $Theme; Arg = $Target; RowLabel = "Restes de $leaf"; Name = "$($DiagFixes[$id].Label) · $leaf"; Confirmed = $true; Quiet = $true; Chain = $true }
 }
 #endregion
@@ -12579,6 +12598,10 @@ function Test-DiagJobCanStart([hashtable]$Job) {
 # Pas de test sur l'existence du fichier : un logiciel mis à jour change souvent de dossier (Chrome, Teams, Discord…)
 # et le script de réparation le retrouve quand même.
 function Get-DiagJobObsolete([hashtable]$Job) {
+    if ($Job.Kind -eq 'Fix' -and -not $Job.Arg -and -not $Job.Chain -and $Job.Id -ne 'AutoRepair') {
+        $d = $script:DiagDone["$($Job.Id)|"]
+        if ($d -and $d -gt $Job.QueuedAt) { return "déjà faite à $('{0:HH:mm}' -f $d)" }
+    }
     if ($Job.Kind -ne 'Fix' -or $Job.Chain -or -not $Job.Arg) { return $null }
     $gone = Get-SessionTargetTime $script:DiagRemoved $Job.Arg
     if ($gone) { return "logiciel désinstallé à $('{0:HH:mm}' -f $gone)" }
@@ -12881,6 +12904,16 @@ function Invoke-DiagLanePump {
         }
         finally { $script:DiagPumping = $false }
     }
+    # File séparée finie sans message de fin (espace d'exécution tombé) : vue à deux passages de suite (le message
+    # posté juste avant la fin a été relevé entre-temps), puis notée en échec pour libérer sa place et son bouton.
+    foreach ($j in @($script:DiagRunning | Where-Object { $_.Lane -and $_.LaneRef -and $_.LaneRef.Handle.IsCompleted })) {
+        if (@($script:DiagDoneList | Where-Object { $_[0] -eq $j.Seq }).Count) { continue }
+        $j.EndedTicks = [int]$j.EndedTicks + 1
+        if ($j.EndedTicks -lt 2) { continue }
+        $why = @($j.LaneRef.PS.Streams.Error | Select-Object -First 1)
+        [void]$script:DiagDoneList.Add(@($j.Seq, 1, '', '', "correction arrêtée sans résultat$(if ($why.Count) { " : $($why[0])" })"))
+        $DiagLaneTimer.Start()
+    }
     if ($script:DiagFinishing -or -not $script:DiagDoneList.Count) {
         if (-not @($script:DiagRunning | Where-Object { $_.Lane }).Count -and -not $script:DiagDoneList.Count) { $DiagLaneTimer.Stop() }
         return
@@ -12954,14 +12987,19 @@ function Invoke-DiagTheme([string]$Key) {
     if ($script:DiagBusy) { Add-DiagThemeRequest $Key; return }
     $script:DiagThemeQueue.Remove($Key)
     $t = $DiagThemes[$Key]
-    if ($t.Confirm -and (Show-XMessage "$($t.Confirm)`n`nContinuer ?" "XPhare · $($t.Label)" 'YesNo' 'Question') -ne 'Yes') { return }
+    # Occupée dès la question : une analyse en attente ne démarre pas pendant qu'elle est posée.
     $script:DiagBusy = $Key
+    if ($t.Confirm -and (Show-XMessage "$($t.Confirm)`n`nContinuer ?" "XPhare · $($t.Label)" 'YesNo' 'Question') -ne 'Yes') { $script:DiagBusy = $null; return }
     Update-DiagView $Key
     try {
         # Contrôles du catalogue rattachés à ce thème : évalués à la suite des analyses du thème.
         $checks = Get-ThemeCatalogChecks $Key
         $code = if ($Key -ne 'Catalog' -and $checks.Count) { "$($t.Fn); Get-DiagCatalog" } else { $t.Fn }
         $rows = @(Invoke-InBackground -Functions (@($t.Fn, 'Get-MainIPv4') + $DiagHelpers + @($t.Needs | Where-Object { $_ }) | Sort-Object -Unique) -Variables @{ IsAdmin = $IsAdmin; IsServer = $IsServerDetected; NetServices = $NetServices; RootPath = $RootPath; KeyScanEnabled = $KeyScanEnabled; CatalogChecks = $checks } -Script ([scriptblock]::Create($code)) | ForEach-Object { $_ })
+        # Rien renvoyé alors que l'analyse a eu des erreurs : analyse incomplète, résultats précédents gardés.
+        if (-not $rows.Count -and $script:LastBackgroundErrors -and $script:DiagResults.Contains($Key)) {
+            throw "analyse incomplète ($($script:LastBackgroundErrors) erreur(s) : $($script:LastBackgroundError)) ; résultats précédents gardés"
+        }
         Save-DiagHistory $Key $rows
         # Avant / après : état différent de l'analyse précédente de cette session, sinon de la visite précédente.
         $names = @{ ok = 'OK'; warn = 'à vérifier'; err = 'erreur' }
@@ -13148,7 +13186,7 @@ function Get-StartupEntries {
     foreach ($s in $sources) {
         $vals = Get-ItemProperty "$($s.Hive)\$($s.Run)" -ErrorAction SilentlyContinue
         if (-not $vals) { continue }
-        foreach ($pr in $vals.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' }) {
+        foreach ($pr in $vals.PSObject.Properties | Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' }) {
             [pscustomobject]@{ Name = $pr.Name; Command = "$($pr.Value)"; Hive = $s.Hive; Kind = $s.Approved; Where = $s.Where; Enabled = & $state $s.Hive $s.Approved $pr.Name }
         }
     }
@@ -13173,7 +13211,7 @@ function Show-StartupManager {
         $mb = try { $memNow[[IO.Path]::GetFileNameWithoutExtension((Split-Path $cmd -Leaf))] } catch { $null }
         [pscustomobject]@{ Key = $e.Key; Label = $e.Name; Detail = "$($e.Where) · $(Split-Path $cmd -Leaf)$(if ($mb -ge 20) { ' · {0:N0} Mo en ce moment' -f $mb })"; Checked = $e.Enabled; Enabled = $true }
     }
-    $r = Show-ChoiceDialog 'Programmes au démarrage' 'Coché = lancé à l''ouverture de session. Décocher désactive comme le Gestionnaire des tâches : rien n''est supprimé, on peut le recocher plus tard. Garder l''antivirus, le VPN, les pilotes (son, pavé tactile) et les outils de l''entreprise.' $choices
+    $r = Show-ChoiceDialog 'Programmes au démarrage' 'Coché = lancé à l''ouverture de session. Décocher désactive comme le Gestionnaire des tâches : rien n''est supprimé, on peut le recocher plus tard. Garder l''antivirus, le VPN, les pilotes (son, pavé tactile) et les outils de l''entreprise.' @(@{ Header = 'Lancés à l''ouverture de session'; Choices = @($choices) })
     if (-not $r) { return 'Annulé' }
     $changes = @($items | Where-Object { [bool]$r[$_.Key] -ne [bool]$_.Enabled })
     if (-not $changes.Count) { return 'Aucun changement' }
@@ -14964,6 +15002,7 @@ function Invoke-UpdateLoopNext($Queue) {
         return
     }
     Save-ResumeState @($todo | ForEach-Object { Get-ItemKey $_ }) $true
+    if (-not $script:ResumeSaved) { Write-Log 'Mises à jour · redémarrage automatique annulé : la reprise n''a pas pu être enregistrée (redémarrer puis relancer l''outil à la main)' 'ERROR'; return }
     Write-Log "Mises à jour · redémarrage automatique dans 30 secondes, passage $($script:LoopRound) sur $UpdateLoopMax à l'ouverture de session."
     & shutdown.exe /r /t 30 /c "XPhare : mises a jour, passage $($script:LoopRound) sur $UpdateLoopMax apres le redemarrage"
     if ($LASTEXITCODE -ne 0) { Show-Toast 'Redémarrage refusé par Windows : redémarrer à la main' 'warn' }
@@ -14992,7 +15031,8 @@ function Request-Resume($Queue) {
     $r = Show-ChoiceDialog 'Redémarrage nécessaire' "$($reasons -join ' · '). L'outil se relancera à l'ouverture de session de $who pour continuer (ou au prochain lancement)." $groups
     if (-not $r) { Write-Log 'Reprise après redémarrage refusée.'; return }
     Save-ResumeState @($choices | Where-Object { $r[$_.Key] } | ForEach-Object Key) $r['::check']
-    if ($r['::reboot']) {
+    if ($r['::reboot'] -and -not $script:ResumeSaved) { Show-XMessage "La reprise n'a pas pu être enregistrée (voir le journal) : le poste n'est pas redémarré.`n`nRedémarrer à la main, puis relancer l'outil pour continuer." 'XPhare · Redémarrage' 'OK' 'Warning' | Out-Null }
+    elseif ($r['::reboot']) {
         Write-Log 'Redémarrage du poste dans 15 secondes.'
         & shutdown.exe /r /t 15 /c 'XPhare : redemarrage, la preparation reprendra a l''ouverture de session'
         if ($LASTEXITCODE -ne 0) { Show-Toast 'Redémarrage refusé par Windows : redémarrer à la main' 'warn' }
@@ -15070,7 +15110,8 @@ function Save-ResumeState([string[]]$Keys, [bool]$Check, [switch]$Running) {
         New-Item -ItemType Directory -Path (Split-Path $ResumeFile) -Force -ErrorAction SilentlyContinue | Out-Null
         [IO.File]::WriteAllText($ResumeFile, ($state | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
     }
-    catch { Write-Log "Reprise non enregistrée : $($_.Exception.Message)" 'WARN'; Show-Toast 'Reprise non enregistrée : relancer l''outil à la main après le redémarrage' 'warn'; return }
+    catch { $script:ResumeSaved = $false; Write-Log "Reprise non enregistrée : $($_.Exception.Message)" 'WARN'; Show-Toast 'Reprise non enregistrée : relancer l''outil à la main après le redémarrage' 'warn'; return }
+    $script:ResumeSaved = $true
     # Supprimable par le compte de la session même si l'outil tourne avec un autre compte (sinon reprise en boucle).
     Grant-SessionAccess $ResumeFile
     if (Register-ResumeTask) {
@@ -15085,7 +15126,7 @@ function Save-ResumeState([string[]]$Keys, [bool]$Check, [switch]$Running) {
         if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
         Set-ItemProperty -Path $k -Name 'XPhare_Reprise' -Value (New-ResumeLauncher)
     }
-    catch { Write-Log "  Relance automatique non programmée : $($_.Exception.Message)" 'WARN' }
+    catch { $script:ResumeSaved = $false; Write-Log "  Relance automatique non programmée : $($_.Exception.Message)" 'WARN' }
     if (Test-ToolOnKey) { Write-Log '  Outil lancé depuis la clé : la laisser branchée pendant le redémarrage. Si elle change de lettre, la relance la retrouve ; sans clé, un message le dit à l''ouverture de session.' }
     if ($Running) { $script:RunResume = $state; Write-Log 'Panier mémorisé : s''il est interrompu par un redémarrage, la suite reprendra à l''ouverture de session.' }
     else { Write-Log "Reprise après redémarrage enregistrée : $($Keys.Count) élément(s)." }
@@ -18197,6 +18238,9 @@ function Test-SamePassword([Security.SecureString]$A, [Security.SecureString]$B)
 # -Search : champ de recherche (libellé et détail) pour les longues listes. Groupe avec NoAll : sans « Tout cocher ».
 function Show-ChoiceDialog([string]$Title, [string]$Text, $Groups, [switch]$Search) {
     if ($SelfTest) { Write-Log "Test automatique : choix « $Title » annulé."; return $null }
+    # Liste simple de choix (sans groupe) : un seul groupe, sans titre de section.
+    $first = @($Groups)[0]
+    if ($first -and -not ($first.Header -or $first.Choices)) { $Groups = @(@{ Header = 'Choix'; Choices = @($Groups) }) }
     $dlg = New-Xaml @"
 <Window XMLNS Title="XPhare · $(ConvertTo-XmlText $Title)" Width="560" SizeToContent="Height" WindowStyle="None" ResizeMode="NoResize"
         Background="#0E0E10" WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Foreground="#F4F4F6" FontFamily="Arial">
@@ -25349,11 +25393,15 @@ $Tree.Add_SelectedItemChanged({
 })
 $SearchBox.Add_TextChanged({
     $SearchHint.Visibility = if ($SearchBox.Text) { 'Collapsed' } else { 'Visible' }
-    if (-not $script:SearchMuted -and $script:View -eq 'Folder' -and $script:CurrentNode) {
-        $script:SearchTyping = $true
-        Show-Folder $script:CurrentNode
-        $script:SearchTyping = $false
-    }
+    if (-not $script:SearchMuted -and $script:View -eq 'Folder' -and $script:CurrentNode) { $SearchTimer.Stop(); $SearchTimer.Start() }
+})
+$SearchTimer = New-Object Windows.Threading.DispatcherTimer
+$SearchTimer.Interval = [TimeSpan]::FromMilliseconds(250)
+$SearchTimer.Add_Tick({
+    $SearchTimer.Stop()
+    if ($script:View -ne 'Folder' -or -not $script:CurrentNode) { return }
+    $script:SearchTyping = $true
+    try { Show-Folder $script:CurrentNode } finally { $script:SearchTyping = $false }
 })
 # Retour du panier vers le dossier déjà sélectionné (pas de changement de sélection).
 $Tree.Add_PreviewMouseLeftButtonUp({ if ($script:View -eq 'Basket' -and $Tree.SelectedItem) { Show-Node $Tree.SelectedItem.Tag } })
@@ -25460,8 +25508,11 @@ foreach ($b in $LogFilterAll, $LogFilterWarn, $LogFilterErr) { $b.Add_Click({ pa
 $LogSearch.Add_TextChanged({
     $LogSearchHint.Visibility = if ($LogSearch.Text) { 'Collapsed' } else { 'Visible' }
     $script:LogQuery = $LogSearch.Text.Trim()
-    Update-LogView
+    $LogSearchTimer.Stop(); $LogSearchTimer.Start()
 })
+$LogSearchTimer = New-Object Windows.Threading.DispatcherTimer
+$LogSearchTimer.Interval = [TimeSpan]::FromMilliseconds(250)
+$LogSearchTimer.Add_Tick({ $LogSearchTimer.Stop(); Update-LogView })
 $BtnLogSize.Add_Click({
     $big = $LogBorder.Height -lt 200
     $LogBorder.Height = if ($big) { 300 } else { 86 }

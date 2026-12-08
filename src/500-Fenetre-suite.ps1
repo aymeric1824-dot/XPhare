@@ -66,11 +66,15 @@ $Tree.Add_SelectedItemChanged({
 })
 $SearchBox.Add_TextChanged({
     $SearchHint.Visibility = if ($SearchBox.Text) { 'Collapsed' } else { 'Visible' }
-    if (-not $script:SearchMuted -and $script:View -eq 'Folder' -and $script:CurrentNode) {
-        $script:SearchTyping = $true
-        Show-Folder $script:CurrentNode
-        $script:SearchTyping = $false
-    }
+    if (-not $script:SearchMuted -and $script:View -eq 'Folder' -and $script:CurrentNode) { $SearchTimer.Stop(); $SearchTimer.Start() }
+})
+$SearchTimer = New-Object Windows.Threading.DispatcherTimer
+$SearchTimer.Interval = [TimeSpan]::FromMilliseconds(250)
+$SearchTimer.Add_Tick({
+    $SearchTimer.Stop()
+    if ($script:View -ne 'Folder' -or -not $script:CurrentNode) { return }
+    $script:SearchTyping = $true
+    try { Show-Folder $script:CurrentNode } finally { $script:SearchTyping = $false }
 })
 # Retour du panier vers le dossier déjà sélectionné (pas de changement de sélection).
 $Tree.Add_PreviewMouseLeftButtonUp({ if ($script:View -eq 'Basket' -and $Tree.SelectedItem) { Show-Node $Tree.SelectedItem.Tag } })
@@ -177,8 +181,11 @@ foreach ($b in $LogFilterAll, $LogFilterWarn, $LogFilterErr) { $b.Add_Click({ pa
 $LogSearch.Add_TextChanged({
     $LogSearchHint.Visibility = if ($LogSearch.Text) { 'Collapsed' } else { 'Visible' }
     $script:LogQuery = $LogSearch.Text.Trim()
-    Update-LogView
+    $LogSearchTimer.Stop(); $LogSearchTimer.Start()
 })
+$LogSearchTimer = New-Object Windows.Threading.DispatcherTimer
+$LogSearchTimer.Interval = [TimeSpan]::FromMilliseconds(250)
+$LogSearchTimer.Add_Tick({ $LogSearchTimer.Stop(); Update-LogView })
 $BtnLogSize.Add_Click({
     $big = $LogBorder.Height -lt 200
     $LogBorder.Height = if ($big) { 300 } else { 86 }

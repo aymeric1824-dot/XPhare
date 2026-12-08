@@ -66,7 +66,7 @@ function Wait-Ui([hashtable]$State, [scriptblock]$Until, [int]$Ms = 40) {
     $tm.Add_Tick({
         param($s)
         $x = $s.Tag
-        $done = try { & $x.Until $x.State } catch { $true }
+        $done = try { & $x.Until $x.State } catch { Write-Log "Attente interrompue sur une erreur : $($_.Exception.Message)" 'ERROR'; $true }
         if ($done) { $s.Stop(); $x.Frame.Continue = $false }
     })
     $tm.Start()
@@ -116,7 +116,10 @@ function Invoke-InBackground([string[]]$Functions, [hashtable]$Variables, [scrip
     try {
         $h = $ps.BeginInvoke()
         Wait-Ui -State @{ H = $h } -Until { param($st) $st.H.IsCompleted }
-        $ps.EndInvoke($h)
+        $out = $ps.EndInvoke($h)
+        $script:LastBackgroundErrors = $ps.Streams.Error.Count
+        $script:LastBackgroundError = if ($ps.Streams.Error.Count) { "$($ps.Streams.Error[0])" } else { '' }
+        $out
     }
     finally { $ps.Dispose(); $rs.Dispose() }
 }

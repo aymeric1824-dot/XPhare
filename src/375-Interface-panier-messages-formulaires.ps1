@@ -442,6 +442,9 @@ function Test-SamePassword([Security.SecureString]$A, [Security.SecureString]$B)
 # -Search : champ de recherche (libellé et détail) pour les longues listes. Groupe avec NoAll : sans « Tout cocher ».
 function Show-ChoiceDialog([string]$Title, [string]$Text, $Groups, [switch]$Search) {
     if ($SelfTest) { Write-Log "Test automatique : choix « $Title » annulé."; return $null }
+    # Liste simple de choix (sans groupe) : un seul groupe, sans titre de section.
+    $first = @($Groups)[0]
+    if ($first -and -not ($first.Header -or $first.Choices)) { $Groups = @(@{ Header = 'Choix'; Choices = @($Groups) }) }
     $dlg = New-Xaml @"
 <Window XMLNS Title="XPhare · $(ConvertTo-XmlText $Title)" Width="560" SizeToContent="Height" WindowStyle="None" ResizeMode="NoResize"
         Background="#0E0E10" WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Foreground="#F4F4F6" FontFamily="Arial">

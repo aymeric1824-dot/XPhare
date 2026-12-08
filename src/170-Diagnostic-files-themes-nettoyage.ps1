@@ -52,6 +52,16 @@ function Invoke-DiagLanePump {
         }
         finally { $script:DiagPumping = $false }
     }
+    # File séparée finie sans message de fin (espace d'exécution tombé) : vue à deux passages de suite (le message
+    # posté juste avant la fin a été relevé entre-temps), puis notée en échec pour libérer sa place et son bouton.
+    foreach ($j in @($script:DiagRunning | Where-Object { $_.Lane -and $_.LaneRef -and $_.LaneRef.Handle.IsCompleted })) {
+        if (@($script:DiagDoneList | Where-Object { $_[0] -eq $j.Seq }).Count) { continue }
+        $j.EndedTicks = [int]$j.EndedTicks + 1
+        if ($j.EndedTicks -lt 2) { continue }
+        $why = @($j.LaneRef.PS.Streams.Error | Select-Object -First 1)
+        [void]$script:DiagDoneList.Add(@($j.Seq, 1, '', '', "correction arrêtée sans résultat$(if ($why.Count) { " : $($why[0])" })"))
+        $DiagLaneTimer.Start()
+    }
     if ($script:DiagFinishing -or -not $script:DiagDoneList.Count) {
         if (-not @($script:DiagRunning | Where-Object { $_.Lane }).Count -and -not $script:DiagDoneList.Count) { $DiagLaneTimer.Stop() }
         return
@@ -125,14 +135,19 @@ function Invoke-DiagTheme([string]$Key) {
     if ($script:DiagBusy) { Add-DiagThemeRequest $Key; return }
     $script:DiagThemeQueue.Remove($Key)
     $t = $DiagThemes[$Key]
-    if ($t.Confirm -and (Show-XMessage "$($t.Confirm)`n`nContinuer ?" "XPhare · $($t.Label)" 'YesNo' 'Question') -ne 'Yes') { return }
+    # Occupée dès la question : une analyse en attente ne démarre pas pendant qu'elle est posée.
     $script:DiagBusy = $Key
+    if ($t.Confirm -and (Show-XMessage "$($t.Confirm)`n`nContinuer ?" "XPhare · $($t.Label)" 'YesNo' 'Question') -ne 'Yes') { $script:DiagBusy = $null; return }
     Update-DiagView $Key
     try {
         # Contrôles du catalogue rattachés à ce thème : évalués à la suite des analyses du thème.
         $checks = Get-ThemeCatalogChecks $Key
         $code = if ($Key -ne 'Catalog' -and $checks.Count) { "$($t.Fn); Get-DiagCatalog" } else { $t.Fn }
         $rows = @(Invoke-InBackground -Functions (@($t.Fn, 'Get-MainIPv4') + $DiagHelpers + @($t.Needs | Where-Object { $_ }) | Sort-Object -Unique) -Variables @{ IsAdmin = $IsAdmin; IsServer = $IsServerDetected; NetServices = $NetServices; RootPath = $RootPath; KeyScanEnabled = $KeyScanEnabled; CatalogChecks = $checks } -Script ([scriptblock]::Create($code)) | ForEach-Object { $_ })
+        # Rien renvoyé alors que l'analyse a eu des erreurs : analyse incomplète, résultats précédents gardés.
+        if (-not $rows.Count -and $script:LastBackgroundErrors -and $script:DiagResults.Contains($Key)) {
+            throw "analyse incomplète ($($script:LastBackgroundErrors) erreur(s) : $($script:LastBackgroundError)) ; résultats précédents gardés"
+        }
         Save-DiagHistory $Key $rows
         # Avant / après : état différent de l'analyse précédente de cette session, sinon de la visite précédente.
         $names = @{ ok = 'OK'; warn = 'à vérifier'; err = 'erreur' }
@@ -319,7 +334,7 @@ function Get-StartupEntries {
     foreach ($s in $sources) {
         $vals = Get-ItemProperty "$($s.Hive)\$($s.Run)" -ErrorAction SilentlyContinue
         if (-not $vals) { continue }
-        foreach ($pr in $vals.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' }) {
+        foreach ($pr in $vals.PSObject.Properties | Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' }) {
             [pscustomobject]@{ Name = $pr.Name; Command = "$($pr.Value)"; Hive = $s.Hive; Kind = $s.Approved; Where = $s.Where; Enabled = & $state $s.Hive $s.Approved $pr.Name }
         }
     }
@@ -344,7 +359,7 @@ function Show-StartupManager {
         $mb = try { $memNow[[IO.Path]::GetFileNameWithoutExtension((Split-Path $cmd -Leaf))] } catch { $null }
         [pscustomobject]@{ Key = $e.Key; Label = $e.Name; Detail = "$($e.Where) · $(Split-Path $cmd -Leaf)$(if ($mb -ge 20) { ' · {0:N0} Mo en ce moment' -f $mb })"; Checked = $e.Enabled; Enabled = $true }
     }
-    $r = Show-ChoiceDialog 'Programmes au démarrage' 'Coché = lancé à l''ouverture de session. Décocher désactive comme le Gestionnaire des tâches : rien n''est supprimé, on peut le recocher plus tard. Garder l''antivirus, le VPN, les pilotes (son, pavé tactile) et les outils de l''entreprise.' $choices
+    $r = Show-ChoiceDialog 'Programmes au démarrage' 'Coché = lancé à l''ouverture de session. Décocher désactive comme le Gestionnaire des tâches : rien n''est supprimé, on peut le recocher plus tard. Garder l''antivirus, le VPN, les pilotes (son, pavé tactile) et les outils de l''entreprise.' @(@{ Header = 'Lancés à l''ouverture de session'; Choices = @($choices) })
     if (-not $r) { return 'Annulé' }
     $changes = @($items | Where-Object { [bool]$r[$_.Key] -ne [bool]$_.Enabled })
     if (-not $changes.Count) { return 'Aucun changement' }

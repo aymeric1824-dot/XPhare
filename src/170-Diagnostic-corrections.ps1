@@ -221,6 +221,10 @@ function Test-DiagJobCanStart([hashtable]$Job) {
 # Pas de test sur l'existence du fichier : un logiciel mis à jour change souvent de dossier (Chrome, Teams, Discord…)
 # et le script de réparation le retrouve quand même.
 function Get-DiagJobObsolete([hashtable]$Job) {
+    if ($Job.Kind -eq 'Fix' -and -not $Job.Arg -and -not $Job.Chain -and $Job.Id -ne 'AutoRepair') {
+        $d = $script:DiagDone["$($Job.Id)|"]
+        if ($d -and $d -gt $Job.QueuedAt) { return "déjà faite à $('{0:HH:mm}' -f $d)" }
+    }
     if ($Job.Kind -ne 'Fix' -or $Job.Chain -or -not $Job.Arg) { return $null }
     $gone = Get-SessionTargetTime $script:DiagRemoved $Job.Arg
     if ($gone) { return "logiciel désinstallé à $('{0:HH:mm}' -f $gone)" }

@@ -55,7 +55,7 @@ function Find-XApp([string]$Target) {
         if ($path -notmatch '\\' -and $Target -match '\.exe$') {
             $owners = @(foreach ($a in $apps) {
                 $loc = "$($a.InstallLocation)".Trim('"').TrimEnd('\')
-                if ($loc.Length -le 3 -or -not (Test-Path -LiteralPath $loc)) { continue }
+                if ($loc.Length -le 3 -or -not $(try { Test-Path -LiteralPath $loc } catch { $false })) { continue }
                 $f = @(Get-ChildItem -LiteralPath $loc -Filter $Target -File -Recurse -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 1)
                 if ($f.Count) { $a }
             })
@@ -74,7 +74,7 @@ function Find-XApp([string]$Target) {
             $loc = "$($_.InstallLocation)".Trim('"').TrimEnd('\')
             $loc.Length -gt 3 -and "$dir\".StartsWith("$loc\", [StringComparison]::OrdinalIgnoreCase) -and ($loc -eq $dir -or @(($loc -replace $root, '') -split '\\' | Where-Object { $_ }).Count -ge 2 -or @($locs | Where-Object { "$_\" -like "$loc\*" }).Count -eq 1) } |
             Sort-Object { "$($_.InstallLocation)".Length } -Descending)
-        if (-not $hit.Count) { $hit = @($apps | Where-Object { $_.DisplayIcon -and $_.DisplayIcon -notmatch 'Package Cache|Installer\\' -and (Split-Path ($_.DisplayIcon.Trim('"') -replace ',-?\d+$', '') -Parent) -eq $dir }) }
+        if (-not $hit.Count) { $hit = @($apps | Where-Object { $_.DisplayIcon -and $_.DisplayIcon -notmatch 'Package Cache|Installer\\' -and $(try { Split-Path (($_.DisplayIcon.Trim('"') -replace ',-?\d+$', '').Trim('"')) -Parent } catch { '' }) -eq $dir }) }
         if ($hit.Count) { return $hit[0] }
         # Dossiers du chemin, du plus profond au plus proche : un seul logiciel doit correspondre. Le premier dossier
         # (éditeur ou produit) ne désigne un logiciel que si son nom est celui du dossier, à la version près

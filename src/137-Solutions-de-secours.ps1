@@ -107,7 +107,12 @@ function Invoke-AutoRepair([string]$Theme, [string]$Label) {
         # Étape arrêtée par le technicien : la réparation automatique s'arrête là (il ne veut pas continuer).
         if ($script:LastFixOutcome -eq 'échec' -and "$script:LastFixText" -match 'Arrêté par le technicien') { break }
         if ($canCheck -and -not $DiagFixes[$s].AskReboot) {
+            $t0 = if ($script:DiagResults.Contains($Theme)) { $script:DiagResults[$Theme].Time }
             Invoke-DiagTheme $Theme
+            if (-not $script:DiagResults.Contains($Theme) -or $script:DiagResults[$Theme].Time -eq $t0) {
+                Write-Log "  Réparation automatique arrêtée après « $($DiagFixes[$s].Label) » : nouvelle analyse en attente (une autre tournait), à relancer si le point reste"
+                break
+            }
             $now = @(if ($script:DiagResults.Contains($Theme)) { $script:DiagResults[$Theme].Rows | Where-Object Label -eq $Label })
             if (-not $now.Count -or $now[0].State -eq 'ok') {
                 Save-RowFix $Theme $Label
