@@ -14,6 +14,21 @@ flowchart LR
     D --> G[Mémoire du poste<br/>pour la prochaine visite]
 ```
 
+![Contrôle du poste : score de santé et points à vérifier](docs/controle-du-poste.png)
+
+## En images
+
+| | |
+|---|---|
+| ![Diagnostic : chaque point avec sa correction](docs/diagnostic-securite.png) | ![Outils de l'intervention : rapport, ticket, procédures, audit, GLPI…](docs/diagnostic-outils.png) |
+| **Diagnostic** : chaque point analysé, sa correction en un clic | **Outils de l'intervention** : rapport, ticket, procédures, audit, prise en main… |
+| ![Vue d'ensemble du poste](docs/vue-poste.png) | ![Page remise au client, sans jargon](docs/rapport-client.png) |
+| **Vue d'ensemble du poste** : Windows, mises à jour, antivirus, BitLocker, matériel | **Page pour le client** : avant / après, ce qui a été fait, ce qu'il reste à prévoir |
+| ![Audit de sécurité ANSSI / NIS2](docs/audit-anssi.png) | |
+| **Audit de sécurité** : guide d'hygiène de l'ANSSI, questions NIS2, plan d'action | |
+
+*Captures prises sur un vrai poste ; nom du poste, compte et adresses remplacés par des valeurs fictives.*
+
 ## Ce que fait XPhare
 
 **Préparer un poste**
