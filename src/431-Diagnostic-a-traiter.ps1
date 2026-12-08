@@ -59,10 +59,10 @@ function Update-DiagTodo {
     if (-not $n) { return }
     if ($todo.Fix.Count) {
         $head = New-Object Windows.Controls.WrapPanel
-        [void]$head.Children.Add((New-DiagTodoCaption "CORRIGEABLES EN UN CLIC · $($todo.Fix.Count)"))
+        [void]$head.Children.Add((New-DiagTodoCaption "CORRIGEABLES EN UN CLIC · $($todo.Fix.Count) POINT(S)"))
         $bulk = @(Get-BulkFixList '')
         if ($bulk.Count) {
-            $all = New-IconButton 'E945' "Tout corriger · $($bulk.Count)" 'XPrimary' 's'
+            $all = New-IconButton 'E945' "Tout corriger · $($bulk.Count) correction(s)" 'XPrimary' 's'
             $all.Margin = New-Object Windows.Thickness 12, 4, 0, 0
             $all.ToolTip = 'Toutes les corrections de cette liste, cochées en une fois (les sensibles proposées décochées) puis lancées dans la file'
             $all.Add_Click({ Invoke-DiagFixAll '' })
@@ -72,7 +72,7 @@ function Update-DiagTodo {
         foreach ($t in $todo.Fix) { Add-DiagContent $box (New-CheckRow $t.Row $t.Theme) }
     }
     if ($todo.Manual.Count) {
-        Add-DiagContent $box (New-DiagTodoCaption "À FAIRE À LA MAIN · $($todo.Manual.Count)$(if ($AuditMode) { ' · mode audit : aucune correction' })")
+        Add-DiagContent $box (New-DiagTodoCaption "À FAIRE À LA MAIN · $($todo.Manual.Count) POINT(S)$(if ($AuditMode) { ' · mode audit : aucune correction' })")
         foreach ($t in $todo.Manual) { Add-DiagContent $box (New-CheckRow $t.Row $t.Theme) }
     }
 }

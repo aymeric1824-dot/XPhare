@@ -351,7 +351,7 @@ function New-DiagListCard($Run) {
         elseif ($h.Ok) { & $add '✓' '#3FB950' $h.Name "terminée · $d" $false }
         else { & $add '✕' '#FF6A60' $h.Name "erreur · $(("$($h.Text)" -replace '\s+', ' ').Trim())" $false }
     }
-    foreach ($a in @($Run.Active)) { & $add '●' '#FF3B30' $a.Name "en cours · $(Format-Elapsed $a.StartedAt)" $true }
+    foreach ($a in @($Run.Active)) { & $add '●' '#4DA3FF' $a.Name "en cours · $(Format-Elapsed $a.StartedAt)" $true }
     # En attente : bouton « Retirer » (la tâche n'est pas lancée).
     $i = 0
     foreach ($q in @($Run.Queue)) {

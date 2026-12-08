@@ -125,6 +125,10 @@ function Get-XWinget {
 $AppRepairScript = $AppFinderScript + @'
 
 $app = Find-XApp $FixArg
+
+# Logiciel inscrit par le compte seulement (HKCU) : entrée modifiable sans droits, sa commande n'est jamais lancée ici
+# en administrateur ; Windows Installer (identifiant) et winget restent utilisables.
+$userEntry = $app -and "$($app.PSPath)" -match 'HKEY_CURRENT_USER'
 if (-not $app) {
     # Un service actif le lance encore : la désinstallation (étape suivante) l'arrêtera. Sinon rien à faire : logiciel
     # déjà désinstallé dont il ne reste que des fichiers (« déjà retiré » pour XPhare, la ligne disparaît).
@@ -155,7 +159,8 @@ if (-not $done -and $app.WindowsInstaller -eq 1 -and $app.PSChildName -match '^\
     if ($p.ExitCode -in 0, 3010) { $done = $true; Write-Host 'Réparé.' } else { Write-Host "Windows Installer : code $($p.ExitCode)" }
 }
 # Réparation de l'éditeur (fenêtre affichée : le technicien choisit « Réparer »), au plus 20 min.
-if (-not $done -and $app.ModifyPath -and $app.ModifyPath -notmatch '(?i)msiexec') {
+if (-not $done -and $userEntry -and $app.ModifyPath) { Write-Host 'Réparation de l''éditeur non lancée : logiciel du compte seulement (à réparer depuis Paramètres › Applications de ce compte)' }
+elseif (-not $done -and $app.ModifyPath -and $app.ModifyPath -notmatch '(?i)msiexec') {
     Write-Host 'Réparation proposée par l''éditeur : choisir « Réparer » dans sa fenêtre…'
     $p = Start-Process cmd.exe "/d /c `"$($app.ModifyPath)`"" -PassThru; $null = $p.Handle
     if ($p.WaitForExit(1200000) -and $p.ExitCode -in 0, 3010) { $done = $true; Write-Host 'Réparé par l''outil de l''éditeur.' }
@@ -180,10 +185,11 @@ if (-not $app -and $svc -and $svc.PathName -notlike "*$env:windir\*") {
 if (-not $app -and $script:XAppAmbiguous) { throw "Plusieurs logiciels installés peuvent correspondre à « $FixArg » : aucun désinstallé au hasard. Choisir le bon dans Paramètres › Applications" }
 if (-not $app) { throw "Aucun logiciel installé ne correspond à « $FixArg » (composant de Windows ou logiciel déjà retiré)" }
 Write-Host "Désinstallation de $($app.DisplayName)…"
+$userEntry = "$($app.PSPath)" -match 'HKEY_CURRENT_USER'
 # Programmes du logiciel encore ouverts : fermés (sinon le désinstalleur échoue ou attend).
 $loc = "$($app.InstallLocation)".Trim('"').TrimEnd('\')
 # Jamais une racine, un dossier partagé (Common Files, Windows) ni un profil entier : d'autres logiciels y tournent.
-if ($loc.Length -gt 3 -and $loc -notmatch '^[A-Za-z]:\\(Program Files( \(x86\))?|ProgramData|Windows)?$' -and $loc -notmatch '(?i)\\(Common Files|Windows)(\\|$)|^[A-Za-z]:\\Users\\[^\\]+(\\AppData(\\(Local|Roaming|LocalLow)(\\Programs)?)?)?$') {
+if (-not $userEntry -and $loc.Length -gt 3 -and $loc -notmatch '^[A-Za-z]:\\(Program Files( \(x86\))?|ProgramData|Windows)?$' -and $loc -notmatch '(?i)\\(Common Files|Windows)(\\|$)|^[A-Za-z]:\\Users\\[^\\]+(\\AppData(\\(Local|Roaming|LocalLow)(\\Programs)?)?)?$') {
     Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$loc\", [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 }
 $code = $null
@@ -195,6 +201,7 @@ else {
         & $wg uninstall --name "$($app.DisplayName)" --exact --silent --accept-source-agreements --disable-interactivity
         if ($LASTEXITCODE -eq 0) { $code = 0; Write-Host 'Désinstallé par winget.' }
     }
+    if ($null -eq $code -and $userEntry) { throw "$($app.DisplayName) est installé pour le compte seulement : sa désinstallation n'est pas lancée en administrateur (la faire depuis Paramètres › Applications de ce compte)" }
     if ($null -eq $code) {
         # Désinstalleur de l'éditeur : silencieux s'il le permet, sinon sa fenêtre est affichée (le technicien répond).
         $quiet = [bool]$app.QuietUninstallString

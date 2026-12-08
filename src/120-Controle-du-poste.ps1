@@ -303,7 +303,7 @@ function New-CheckRow($Check, [string]$Theme, [switch]$NoFix) {
       <TextBlock Text="&#x$($style[0]);" FontFamily="$IconFont" FontSize="12" Foreground="$($style[1])" HorizontalAlignment="Center" VerticalAlignment="Center"/>
     </Border>
     <StackPanel Grid.Column="1" VerticalAlignment="Center">
-      <TextBlock Name="LabelText" FontWeight="Bold" FontSize="13" Foreground="#F4F4F6"/>
+      <TextBlock Name="LabelText" FontWeight="Bold" FontSize="13" Foreground="#F4F4F6" TextWrapping="Wrap"/>
       <TextBlock Name="DetailText" FontFamily="Consolas" FontSize="11" Foreground="#8A8A94" Margin="0,3,0,0" TextWrapping="Wrap"/>
       <TextBlock Name="SolText" FontSize="11.5" Foreground="#D8D8DE" Margin="0,5,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
       <WrapPanel Name="More" Margin="0,2,0,0" Visibility="Collapsed"/>

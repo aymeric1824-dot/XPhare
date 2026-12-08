@@ -457,7 +457,7 @@ $MainXamlText = @'
               <Run Name="TitleMain"/><Run Name="TitleSub" Foreground="#8A8A94"/>
             </TextBlock>
             <Grid Margin="0,6,0,0">
-              <TextBlock Name="Subtitle" FontSize="13" Foreground="#9A9AA3" Margin="0,0,500,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+              <TextBlock Name="Subtitle" FontSize="13" Foreground="#9A9AA3" Margin="0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
               <StackPanel Name="FolderTools" Orientation="Horizontal" HorizontalAlignment="Right">
                 <Grid Width="200" Margin="0,0,10,0">
                   <TextBox Name="SearchBox" Style="{StaticResource XSearch}" Height="32"/>

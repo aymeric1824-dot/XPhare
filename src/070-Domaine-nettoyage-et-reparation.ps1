@@ -465,7 +465,7 @@ while (-not `$p.WaitForExit(4000)) {
     $plan = if ($OemTool.Brand -eq 'HP') { 'Préparation de HP Image Assistant', 'Analyse du poste', 'SoftPaq' } else { @("$($OemTool.Name)") }
     $code = Invoke-Elevated @"
 `$Host.UI.RawUI.WindowTitle = $(ConvertTo-PsLiteral "XPhare · $($OemTool.Name)")
-$(if ($OemTool.Brand -eq 'HP') { "Write-Host '1/3  Préparation de HP Image Assistant…'" } else { "Write-Host '1/1  $($OemTool.Name -replace "'", "''")…'" })
+$(if ($OemTool.Brand -eq 'HP') { "Write-Host '1/3  Préparation de HP Image Assistant…'" } else { "Write-Host '1/1  $($OemTool.Name -replace "['‘’‚‛]", '$0$0')…'" })
 $prepare
 New-Item -ItemType Directory -Path $(ConvertTo-PsLiteral $report) -Force | Out-Null
 $launch

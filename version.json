@@ -1,8 +1,8 @@
 {
-    "version":  "2026.12.08.5",
+    "version":  "2026.12.08.6",
     "fichier":  "XPhare.ps1",
-    "sha256":  "751D99945387631274ACD4511560FC7022E4DE7C6E7918A009A8E81C3A5C6AD6",
+    "sha256":  "8CC60B209867B1178243DDBDBF0DA76CB7CCB3A2795B7264D066FA677009AC99",
     "date":  "2026-12-08",
     "signe":  false,
-    "notes":  "Corrections après audit : « Programmes au démarrage » s\u0027ouvre de nouveau (il plantait à chaque fois), « Supprimer les fichiers restants » ne s\u0027arrête plus sur un chemin mal formé et n\u0027est plus relancé en boucle, une même réparation n\u0027est plus faite deux fois de suite, une analyse en attente ne démarre plus pendant une question, pas de redémarrage automatique si la reprise n\u0027a pas pu être enregistrée, correction bloquée libérée, analyse incomplète signalée au lieu d\u0027un faux « rien à signaler », recherche plus fluide."
+    "notes":  "Sécurité : une apostrophe typographique dans le catalogue ne peut plus injecter de commande, les logiciels inscrits par le compte ne sont plus désinstallés ou réparés avec leur propre commande en administrateur, une copie « plus récente » déposée par l\u0027utilisateur n\u0027est plus proposée en administrateur. Ergonomie : sous-titres et titres des points entiers, compteurs « points » et « corrections » distincts, « en cours » en bleu, liste illisible signalée au lieu d\u0027un faux « aucun »."
 }

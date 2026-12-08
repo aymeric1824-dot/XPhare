@@ -46,7 +46,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 #region Version publiée
 # Numéro de la version publiée sur GitHub (aaaa.mm.jj, puis .2, .3… pour une deuxième version le même jour).
 # Changé seulement par Publier.ps1, jamais à la main : il est comparé à celui du manifeste en ligne.
-$ReleaseVersion = '2026.12.08.5'
+$ReleaseVersion = '2026.12.08.6'
 # Manifeste de la dernière version publiée (numéro, fichier, empreinte SHA-256), écrit par Publier.ps1.
 # Le catalogue peut en donner un autre (Réglage;MiseAJour;https://…) ou couper la vérification (Réglage;MiseAJour;Non).
 $UpdateManifestUrl = 'https://raw.githubusercontent.com/aymeric1824-dot/XPhare/main/version.json'
@@ -287,7 +287,10 @@ function Find-NewerToolCopy {
         if ($p -ieq $self) { continue }
         $f = Get-Item -LiteralPath $p -ErrorAction SilentlyContinue
         # Outil lancé en administrateur : seulement une copie dont le propriétaire est sûr (pas un fichier déposé par un autre compte).
-        if ($f -and $IsAdmin -and -not (Test-TrustedFile $f.FullName)) { continue }
+        if ($f -and $IsAdmin) {
+            $owner = try { (Get-Acl -LiteralPath $f.FullName).GetOwner([Security.Principal.SecurityIdentifier]).Value } catch { $null }
+            if ($owner -notin @('S-1-5-32-544', 'S-1-5-18', [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)) { continue }
+        }
         if ($f -and $f.LastWriteTime -gt $ToolDate.AddMinutes(2) -and (-not $best -or $f.LastWriteTime -gt $best.LastWriteTime)) { $best = $f }
     }
     $best
@@ -4399,7 +4402,7 @@ while (-not `$p.WaitForExit(4000)) {
     $plan = if ($OemTool.Brand -eq 'HP') { 'Préparation de HP Image Assistant', 'Analyse du poste', 'SoftPaq' } else { @("$($OemTool.Name)") }
     $code = Invoke-Elevated @"
 `$Host.UI.RawUI.WindowTitle = $(ConvertTo-PsLiteral "XPhare · $($OemTool.Name)")
-$(if ($OemTool.Brand -eq 'HP') { "Write-Host '1/3  Préparation de HP Image Assistant…'" } else { "Write-Host '1/1  $($OemTool.Name -replace "'", "''")…'" })
+$(if ($OemTool.Brand -eq 'HP') { "Write-Host '1/3  Préparation de HP Image Assistant…'" } else { "Write-Host '1/1  $($OemTool.Name -replace "['‘’‚‛]", '$0$0')…'" })
 $prepare
 New-Item -ItemType Directory -Path $(ConvertTo-PsLiteral $report) -Force | Out-Null
 $launch
@@ -5830,8 +5833,8 @@ $AdminDirScript
 }
 "@ } else { '' }
     $code = Invoke-Elevated @"
-`$Host.UI.RawUI.WindowTitle = 'XPhare · $($label -replace "'", "''")'
-Write-Host '1/1  Téléchargement et installation de $($label -replace "'", "''")…'
+`$Host.UI.RawUI.WindowTitle = 'XPhare · $($label -replace "['‘’‚‛]", '$0$0')'
+Write-Host '1/1  Téléchargement et installation de $($label -replace "['‘’‚‛]", '$0$0')…'
 $WingetScript
 # Installations en parallèle : Windows Installer n'en accepte qu'une à la fois. Attente qu'il soit libre (30 min max).
 function Wait-Msi { for (`$i = 0; `$i -lt 360; `$i++) { try { ([Threading.Mutex]::OpenExisting('Global\_MSIExecute')).Dispose(); if (-not `$i) { Write-Host 'Windows Installer occupé par une autre installation : attente…' }; Start-Sleep -Seconds 5 } catch { return } } }
@@ -6616,7 +6619,7 @@ function New-CheckRow($Check, [string]$Theme, [switch]$NoFix) {
       <TextBlock Text="&#x$($style[0]);" FontFamily="$IconFont" FontSize="12" Foreground="$($style[1])" HorizontalAlignment="Center" VerticalAlignment="Center"/>
     </Border>
     <StackPanel Grid.Column="1" VerticalAlignment="Center">
-      <TextBlock Name="LabelText" FontWeight="Bold" FontSize="13" Foreground="#F4F4F6"/>
+      <TextBlock Name="LabelText" FontWeight="Bold" FontSize="13" Foreground="#F4F4F6" TextWrapping="Wrap"/>
       <TextBlock Name="DetailText" FontFamily="Consolas" FontSize="11" Foreground="#8A8A94" Margin="0,3,0,0" TextWrapping="Wrap"/>
       <TextBlock Name="SolText" FontSize="11.5" Foreground="#D8D8DE" Margin="0,5,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
       <WrapPanel Name="More" Margin="0,2,0,0" Visibility="Collapsed"/>
@@ -7239,6 +7242,10 @@ function Get-XWinget {
 $AppRepairScript = $AppFinderScript + @'
 
 $app = Find-XApp $FixArg
+
+# Logiciel inscrit par le compte seulement (HKCU) : entrée modifiable sans droits, sa commande n'est jamais lancée ici
+# en administrateur ; Windows Installer (identifiant) et winget restent utilisables.
+$userEntry = $app -and "$($app.PSPath)" -match 'HKEY_CURRENT_USER'
 if (-not $app) {
     # Un service actif le lance encore : la désinstallation (étape suivante) l'arrêtera. Sinon rien à faire : logiciel
     # déjà désinstallé dont il ne reste que des fichiers (« déjà retiré » pour XPhare, la ligne disparaît).
@@ -7269,7 +7276,8 @@ if (-not $done -and $app.WindowsInstaller -eq 1 -and $app.PSChildName -match '^\
     if ($p.ExitCode -in 0, 3010) { $done = $true; Write-Host 'Réparé.' } else { Write-Host "Windows Installer : code $($p.ExitCode)" }
 }
 # Réparation de l'éditeur (fenêtre affichée : le technicien choisit « Réparer »), au plus 20 min.
-if (-not $done -and $app.ModifyPath -and $app.ModifyPath -notmatch '(?i)msiexec') {
+if (-not $done -and $userEntry -and $app.ModifyPath) { Write-Host 'Réparation de l''éditeur non lancée : logiciel du compte seulement (à réparer depuis Paramètres › Applications de ce compte)' }
+elseif (-not $done -and $app.ModifyPath -and $app.ModifyPath -notmatch '(?i)msiexec') {
     Write-Host 'Réparation proposée par l''éditeur : choisir « Réparer » dans sa fenêtre…'
     $p = Start-Process cmd.exe "/d /c `"$($app.ModifyPath)`"" -PassThru; $null = $p.Handle
     if ($p.WaitForExit(1200000) -and $p.ExitCode -in 0, 3010) { $done = $true; Write-Host 'Réparé par l''outil de l''éditeur.' }
@@ -7294,10 +7302,11 @@ if (-not $app -and $svc -and $svc.PathName -notlike "*$env:windir\*") {
 if (-not $app -and $script:XAppAmbiguous) { throw "Plusieurs logiciels installés peuvent correspondre à « $FixArg » : aucun désinstallé au hasard. Choisir le bon dans Paramètres › Applications" }
 if (-not $app) { throw "Aucun logiciel installé ne correspond à « $FixArg » (composant de Windows ou logiciel déjà retiré)" }
 Write-Host "Désinstallation de $($app.DisplayName)…"
+$userEntry = "$($app.PSPath)" -match 'HKEY_CURRENT_USER'
 # Programmes du logiciel encore ouverts : fermés (sinon le désinstalleur échoue ou attend).
 $loc = "$($app.InstallLocation)".Trim('"').TrimEnd('\')
 # Jamais une racine, un dossier partagé (Common Files, Windows) ni un profil entier : d'autres logiciels y tournent.
-if ($loc.Length -gt 3 -and $loc -notmatch '^[A-Za-z]:\\(Program Files( \(x86\))?|ProgramData|Windows)?$' -and $loc -notmatch '(?i)\\(Common Files|Windows)(\\|$)|^[A-Za-z]:\\Users\\[^\\]+(\\AppData(\\(Local|Roaming|LocalLow)(\\Programs)?)?)?$') {
+if (-not $userEntry -and $loc.Length -gt 3 -and $loc -notmatch '^[A-Za-z]:\\(Program Files( \(x86\))?|ProgramData|Windows)?$' -and $loc -notmatch '(?i)\\(Common Files|Windows)(\\|$)|^[A-Za-z]:\\Users\\[^\\]+(\\AppData(\\(Local|Roaming|LocalLow)(\\Programs)?)?)?$') {
     Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$loc\", [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 }
 $code = $null
@@ -7309,6 +7318,7 @@ else {
         & $wg uninstall --name "$($app.DisplayName)" --exact --silent --accept-source-agreements --disable-interactivity
         if ($LASTEXITCODE -eq 0) { $code = 0; Write-Host 'Désinstallé par winget.' }
     }
+    if ($null -eq $code -and $userEntry) { throw "$($app.DisplayName) est installé pour le compte seulement : sa désinstallation n'est pas lancée en administrateur (la faire depuis Paramètres › Applications de ce compte)" }
     if ($null -eq $code) {
         # Désinstalleur de l'éditeur : silencieux s'il le permet, sinon sa fenêtre est affichée (le technicien répond).
         $quiet = [bool]$app.QuietUninstallString
@@ -22801,7 +22811,7 @@ function Update-DiagBar {
     # Tout corriger : toutes les corrections des points à voir, choisies en une fois (une seule question).
     $bulk = @(Get-BulkFixList '')
     if ($bulk.Count) {
-        $every = New-IconButton 'E945' "TOUT CORRIGER · $($bulk.Count)" 'XPrimary'
+        $every = New-IconButton 'E945' "TOUT CORRIGER · $($bulk.Count) CORRECTION(S)" 'XPrimary'
         $every.ToolTip = "Toutes les corrections des points à voir, cochées en une fois puis lancées dans la file (trois en même temps au plus) ; les sensibles (désinstallation, redémarrage) proposées décochées, redémarrage demandé une seule fois à la fin. Les outils à ouvrir restent à faire à la main."
         $every.Add_Click({ Invoke-DiagFixAll '' })
         [void]$bar.Children.Add($every)
@@ -23042,7 +23052,7 @@ function Update-DiagSection([string]$Key, [switch]$Keep) {
     # Tout corriger dans ce thème (une seule question).
     $bulk = @(if ($res -and $script:DiagBusy -ne $Key) { Get-BulkFixList $Key })
     if ($bulk.Count) {
-        $b = New-IconButton 'E945' "Tout corriger dans ce thème · $($bulk.Count)" 'XGhost' 's'
+        $b = New-IconButton 'E945' "Corriger ce thème · $($bulk.Count) correction(s)" 'XGhost' 's'
         $b.ToolTip = "Corrections des points à voir de « $($t.Label) », cochées en une fois puis lancées dans la file"
         $b.Tag = $Key
         $b.Add_Click({ param($s) Invoke-DiagFixAll $s.Tag })
@@ -23201,10 +23211,10 @@ function Update-DiagTodo {
     if (-not $n) { return }
     if ($todo.Fix.Count) {
         $head = New-Object Windows.Controls.WrapPanel
-        [void]$head.Children.Add((New-DiagTodoCaption "CORRIGEABLES EN UN CLIC · $($todo.Fix.Count)"))
+        [void]$head.Children.Add((New-DiagTodoCaption "CORRIGEABLES EN UN CLIC · $($todo.Fix.Count) POINT(S)"))
         $bulk = @(Get-BulkFixList '')
         if ($bulk.Count) {
-            $all = New-IconButton 'E945' "Tout corriger · $($bulk.Count)" 'XPrimary' 's'
+            $all = New-IconButton 'E945' "Tout corriger · $($bulk.Count) correction(s)" 'XPrimary' 's'
             $all.Margin = New-Object Windows.Thickness 12, 4, 0, 0
             $all.ToolTip = 'Toutes les corrections de cette liste, cochées en une fois (les sensibles proposées décochées) puis lancées dans la file'
             $all.Add_Click({ Invoke-DiagFixAll '' })
@@ -23214,7 +23224,7 @@ function Update-DiagTodo {
         foreach ($t in $todo.Fix) { Add-DiagContent $box (New-CheckRow $t.Row $t.Theme) }
     }
     if ($todo.Manual.Count) {
-        Add-DiagContent $box (New-DiagTodoCaption "À FAIRE À LA MAIN · $($todo.Manual.Count)$(if ($AuditMode) { ' · mode audit : aucune correction' })")
+        Add-DiagContent $box (New-DiagTodoCaption "À FAIRE À LA MAIN · $($todo.Manual.Count) POINT(S)$(if ($AuditMode) { ' · mode audit : aucune correction' })")
         foreach ($t in $todo.Manual) { Add-DiagContent $box (New-CheckRow $t.Row $t.Theme) }
     }
 }
@@ -23572,7 +23582,7 @@ function New-DiagListCard($Run) {
         elseif ($h.Ok) { & $add '✓' '#3FB950' $h.Name "terminée · $d" $false }
         else { & $add '✕' '#FF6A60' $h.Name "erreur · $(("$($h.Text)" -replace '\s+', ' ').Trim())" $false }
     }
-    foreach ($a in @($Run.Active)) { & $add '●' '#FF3B30' $a.Name "en cours · $(Format-Elapsed $a.StartedAt)" $true }
+    foreach ($a in @($Run.Active)) { & $add '●' '#4DA3FF' $a.Name "en cours · $(Format-Elapsed $a.StartedAt)" $true }
     # En attente : bouton « Retirer » (la tâche n'est pas lancée).
     $i = 0
     foreach ($q in @($Run.Queue)) {
@@ -24422,6 +24432,7 @@ function Show-ManageSections($Box, $Sections) {
         [void]$Box.Children.Add($head)
         if ($s.Note) { [void]$Box.Children.Add((New-ServerText "$($s.Note)" '#9A9AA3' 11.5)) }
         $rows = @($s.Rows | Where-Object { $_ })
+        if (-not $rows.Count -and $s.Note) { [void]$Box.Children.Add((New-ServerText 'Liste non lue en entier (voir ci-dessus) : relancer en administrateur pour la voir.' '#E3A008' 12)); continue }
         if (-not $rows.Count) { [void]$Box.Children.Add((New-ServerText $(if ($s.Empty) { "$($s.Empty)" } else { 'Rien à afficher.' }) '#7A7A84' 12)); continue }
         $rowsBox = New-Object Windows.Controls.StackPanel
         [void]$Box.Children.Add($rowsBox)
@@ -24985,7 +24996,7 @@ $MainXamlText = @'
               <Run Name="TitleMain"/><Run Name="TitleSub" Foreground="#8A8A94"/>
             </TextBlock>
             <Grid Margin="0,6,0,0">
-              <TextBlock Name="Subtitle" FontSize="13" Foreground="#9A9AA3" Margin="0,0,500,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+              <TextBlock Name="Subtitle" FontSize="13" Foreground="#9A9AA3" Margin="0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
               <StackPanel Name="FolderTools" Orientation="Horizontal" HorizontalAlignment="Right">
                 <Grid Width="200" Margin="0,0,10,0">
                   <TextBox Name="SearchBox" Style="{StaticResource XSearch}" Height="32"/>

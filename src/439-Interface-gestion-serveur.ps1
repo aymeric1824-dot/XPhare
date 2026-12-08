@@ -107,6 +107,7 @@ function Show-ManageSections($Box, $Sections) {
         [void]$Box.Children.Add($head)
         if ($s.Note) { [void]$Box.Children.Add((New-ServerText "$($s.Note)" '#9A9AA3' 11.5)) }
         $rows = @($s.Rows | Where-Object { $_ })
+        if (-not $rows.Count -and $s.Note) { [void]$Box.Children.Add((New-ServerText 'Liste non lue en entier (voir ci-dessus) : relancer en administrateur pour la voir.' '#E3A008' 12)); continue }
         if (-not $rows.Count) { [void]$Box.Children.Add((New-ServerText $(if ($s.Empty) { "$($s.Empty)" } else { 'Rien à afficher.' }) '#7A7A84' 12)); continue }
         $rowsBox = New-Object Windows.Controls.StackPanel
         [void]$Box.Children.Add($rowsBox)

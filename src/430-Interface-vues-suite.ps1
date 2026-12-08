@@ -149,7 +149,7 @@ function Update-DiagBar {
     # Tout corriger : toutes les corrections des points à voir, choisies en une fois (une seule question).
     $bulk = @(Get-BulkFixList '')
     if ($bulk.Count) {
-        $every = New-IconButton 'E945' "TOUT CORRIGER · $($bulk.Count)" 'XPrimary'
+        $every = New-IconButton 'E945' "TOUT CORRIGER · $($bulk.Count) CORRECTION(S)" 'XPrimary'
         $every.ToolTip = "Toutes les corrections des points à voir, cochées en une fois puis lancées dans la file (trois en même temps au plus) ; les sensibles (désinstallation, redémarrage) proposées décochées, redémarrage demandé une seule fois à la fin. Les outils à ouvrir restent à faire à la main."
         $every.Add_Click({ Invoke-DiagFixAll '' })
         [void]$bar.Children.Add($every)
@@ -390,7 +390,7 @@ function Update-DiagSection([string]$Key, [switch]$Keep) {
     # Tout corriger dans ce thème (une seule question).
     $bulk = @(if ($res -and $script:DiagBusy -ne $Key) { Get-BulkFixList $Key })
     if ($bulk.Count) {
-        $b = New-IconButton 'E945' "Tout corriger dans ce thème · $($bulk.Count)" 'XGhost' 's'
+        $b = New-IconButton 'E945' "Corriger ce thème · $($bulk.Count) correction(s)" 'XGhost' 's'
         $b.ToolTip = "Corrections des points à voir de « $($t.Label) », cochées en une fois puis lancées dans la file"
         $b.Tag = $Key
         $b.Add_Click({ param($s) Invoke-DiagFixAll $s.Tag })

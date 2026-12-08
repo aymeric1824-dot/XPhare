@@ -162,7 +162,10 @@ function Find-NewerToolCopy {
         if ($p -ieq $self) { continue }
         $f = Get-Item -LiteralPath $p -ErrorAction SilentlyContinue
         # Outil lancé en administrateur : seulement une copie dont le propriétaire est sûr (pas un fichier déposé par un autre compte).
-        if ($f -and $IsAdmin -and -not (Test-TrustedFile $f.FullName)) { continue }
+        if ($f -and $IsAdmin) {
+            $owner = try { (Get-Acl -LiteralPath $f.FullName).GetOwner([Security.Principal.SecurityIdentifier]).Value } catch { $null }
+            if ($owner -notin @('S-1-5-32-544', 'S-1-5-18', [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)) { continue }
+        }
         if ($f -and $f.LastWriteTime -gt $ToolDate.AddMinutes(2) -and (-not $best -or $f.LastWriteTime -gt $best.LastWriteTime)) { $best = $f }
     }
     $best

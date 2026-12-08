@@ -40,8 +40,8 @@ $AdminDirScript
 }
 "@ } else { '' }
     $code = Invoke-Elevated @"
-`$Host.UI.RawUI.WindowTitle = 'XPhare · $($label -replace "'", "''")'
-Write-Host '1/1  Téléchargement et installation de $($label -replace "'", "''")…'
+`$Host.UI.RawUI.WindowTitle = 'XPhare · $($label -replace "['‘’‚‛]", '$0$0')'
+Write-Host '1/1  Téléchargement et installation de $($label -replace "['‘’‚‛]", '$0$0')…'
 $WingetScript
 # Installations en parallèle : Windows Installer n'en accepte qu'une à la fois. Attente qu'il soit libre (30 min max).
 function Wait-Msi { for (`$i = 0; `$i -lt 360; `$i++) { try { ([Threading.Mutex]::OpenExisting('Global\_MSIExecute')).Dispose(); if (-not `$i) { Write-Host 'Windows Installer occupé par une autre installation : attente…' }; Start-Sleep -Seconds 5 } catch { return } } }
