@@ -38,7 +38,7 @@ function New-HealthGauge($Checks) {
       </StackPanel>
     </Grid>
     <StackPanel Grid.Column="1" Margin="26,0,0,0" VerticalAlignment="Center">
-      <TextBlock Text="SANTÉ DU POSTE" FontFamily="Consolas" FontSize="10" FontWeight="Bold" Foreground="#0067C0"/>
+      <TextBlock Text="CONFORMITÉ DU POSTE · RÉGLAGES ATTENDUS" FontFamily="Consolas" FontSize="10" FontWeight="Bold" Foreground="#0067C0"/>
       <TextBlock Text="$verdict" FontSize="22" FontWeight="Bold" Foreground="$color" Margin="0,6,0,0"/>
       <TextBlock Text="$(ConvertTo-XmlText $hint)" FontSize="12.5" Foreground="#9A9AA3" Margin="0,4,0,12" TextWrapping="Wrap"/>
       <StackPanel Orientation="Horizontal">

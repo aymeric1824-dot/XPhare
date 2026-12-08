@@ -53,7 +53,8 @@ function Update-DiagScore {
       <TextBlock Text="/ 100" FontFamily="Consolas" FontSize="10" Foreground="#7A7A84" HorizontalAlignment="Center" Margin="0,-4,0,0"/>
     </StackPanel>
     <StackPanel Grid.Column="1" VerticalAlignment="Center">
-      <TextBlock Text="SANTÉ SELON LE DIAGNOSTIC · AVANT / APRÈS" FontFamily="Consolas" FontSize="10" FontWeight="Bold" Foreground="#0067C0"/>
+      <TextBlock Text="PROBLÈMES TROUVÉS PAR LE DIAGNOSTIC · AVANT / APRÈS" FontFamily="Consolas" FontSize="10" FontWeight="Bold" Foreground="#0067C0"/>
+      <TextBlock Name="O" FontFamily="Consolas" FontSize="10.5" Foreground="#7A7A84" Margin="0,3,0,0" TextWrapping="Wrap"/>
       <TextBlock Name="T" FontSize="13" Foreground="#F4F4F6" Margin="0,6,0,0" TextWrapping="Wrap"/>
       <TextBlock Name="D" FontFamily="Consolas" FontSize="11" Foreground="#8A8A94" Margin="0,4,0,0" TextWrapping="Wrap"/>
     </StackPanel>
@@ -63,6 +64,9 @@ function Update-DiagScore {
     $el.FindName('T').Text = "$trend · $($p.Fixed.Count) point(s) réglé(s), $($p.Remaining) à voir$(if ($p.Worse.Count) { ", $($p.Worse.Count) dégradé(s)" })$(if ($p.Observed.Count) { ", $($p.Observed.Count) corrigé(s) en observation" })"
     $lines = @(@($p.Fixed | Select-Object -First 4 | ForEach-Object { "réglé : $_" }) + @($p.Observed | Select-Object -First 3 | ForEach-Object { "corrigé, hors score (anciennes erreurs encore dans la période) : $_" }) + @($p.Worse | Select-Object -First 3 | ForEach-Object { "dégradé : $_" }))
     $d = $el.FindName('D'); $d.Text = $lines -join "`n"; if (-not $lines.Count) { $d.Visibility = 'Collapsed' }
+    # L'autre note (contrôle du poste) mesure les réglages attendus, pas les pannes : dite à part pour ne pas les confondre.
+    $o = $el.FindName('O')
+    $o.Text = if ($null -ne $script:LastScore) { "Note distincte de la conformité du poste ($CheckLabel : $($script:LastScore) / 100), qui mesure les réglages attendus, pas les pannes." } else { "Mesure les pannes trouvées par les analyses ; la conformité des réglages est notée à part dans $CheckLabel." }
     # Détail du score au survol : points perdus, thème par thème.
     $el.ToolTip = Get-HealthScoreDetail @(foreach ($k in @($script:DiagResults.Keys)) { foreach ($r in $script:DiagResults[$k].Rows) { [pscustomobject]@{ Label = "$($script:DiagResults[$k].Label) · $($r.Label)"; State = $r.State; Raw = $r.Label } } }) 16
     Add-DiagContent $box $el

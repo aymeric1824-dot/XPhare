@@ -290,7 +290,20 @@ function Invoke-SelfTest {
     & $step 'Bilan avant / après' { Update-DiagScore; if (-not $script:DiagBoxes['::score'].Children.Count) { throw 'bilan absent' } }
     & $step 'Points à surveiller' { Update-DiagWatch }
     & $step 'Mémoire du poste et du client' { Update-PosteMemoryBox; [void](Get-PosteMemoryLines (Get-CurrentPosteMemory)) }
-    & $step 'Barre du diagnostic' { Update-DiagBar }
+    & $step 'Barre du diagnostic' {
+        Update-DiagBar
+        $m = Get-DiagToolMenus
+        if (@($m.Keys).Count -ne 3) { throw "$(@($m.Keys).Count) menu(s) au lieu de 3" }
+        foreach ($n in @($m.Keys)) { if (-not @($m[$n].Items).Count) { throw "menu $n vide" }; foreach ($t in $m[$n].Items) { if ($t[3] -isnot [scriptblock]) { throw "outil $($t[1]) sans action" } } }
+        # Thèmes repliés puis dépliés : la barre perd puis retrouve leurs boutons (choix d'affichage remis comme avant).
+        $was = $script:DiagThemesOpen
+        try {
+            Set-DiagThemesOpen $false; $closed = $script:DiagBoxes['::bar'].Children.Count
+            Set-DiagThemesOpen $true; $open = $script:DiagBoxes['::bar'].Children.Count
+            if ($open -ne $closed + 1) { throw "thèmes repliables : $closed bloc(s) repliés, $open dépliés" }
+        }
+        finally { Set-DiagThemesOpen $was }
+    }
     & $step 'Image de la vue Diagnostic' {
         $ContentScroll.ScrollToTop(); Update-UI
         Save-WindowImage (Join-Path $LogDir "AutoTest_$($Stamp)_diagnostic.png")

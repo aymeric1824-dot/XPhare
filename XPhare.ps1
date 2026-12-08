@@ -46,7 +46,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 #region Version publiée
 # Numéro de la version publiée sur GitHub (aaaa.mm.jj, puis .2, .3… pour une deuxième version le même jour).
 # Changé seulement par Publier.ps1, jamais à la main : il est comparé à celui du manifeste en ligne.
-$ReleaseVersion = '2026.12.08.6'
+$ReleaseVersion = '2026.12.08.7'
 # Manifeste de la dernière version publiée (numéro, fichier, empreinte SHA-256), écrit par Publier.ps1.
 # Le catalogue peut en donner un autre (Réglage;MiseAJour;https://…) ou couper la vérification (Réglage;MiseAJour;Non).
 $UpdateManifestUrl = 'https://raw.githubusercontent.com/aymeric1824-dot/XPhare/main/version.json'
@@ -18732,7 +18732,8 @@ function Update-DiagScore {
       <TextBlock Text="/ 100" FontFamily="Consolas" FontSize="10" Foreground="#7A7A84" HorizontalAlignment="Center" Margin="0,-4,0,0"/>
     </StackPanel>
     <StackPanel Grid.Column="1" VerticalAlignment="Center">
-      <TextBlock Text="SANTÉ SELON LE DIAGNOSTIC · AVANT / APRÈS" FontFamily="Consolas" FontSize="10" FontWeight="Bold" Foreground="#0067C0"/>
+      <TextBlock Text="PROBLÈMES TROUVÉS PAR LE DIAGNOSTIC · AVANT / APRÈS" FontFamily="Consolas" FontSize="10" FontWeight="Bold" Foreground="#0067C0"/>
+      <TextBlock Name="O" FontFamily="Consolas" FontSize="10.5" Foreground="#7A7A84" Margin="0,3,0,0" TextWrapping="Wrap"/>
       <TextBlock Name="T" FontSize="13" Foreground="#F4F4F6" Margin="0,6,0,0" TextWrapping="Wrap"/>
       <TextBlock Name="D" FontFamily="Consolas" FontSize="11" Foreground="#8A8A94" Margin="0,4,0,0" TextWrapping="Wrap"/>
     </StackPanel>
@@ -18742,6 +18743,9 @@ function Update-DiagScore {
     $el.FindName('T').Text = "$trend · $($p.Fixed.Count) point(s) réglé(s), $($p.Remaining) à voir$(if ($p.Worse.Count) { ", $($p.Worse.Count) dégradé(s)" })$(if ($p.Observed.Count) { ", $($p.Observed.Count) corrigé(s) en observation" })"
     $lines = @(@($p.Fixed | Select-Object -First 4 | ForEach-Object { "réglé : $_" }) + @($p.Observed | Select-Object -First 3 | ForEach-Object { "corrigé, hors score (anciennes erreurs encore dans la période) : $_" }) + @($p.Worse | Select-Object -First 3 | ForEach-Object { "dégradé : $_" }))
     $d = $el.FindName('D'); $d.Text = $lines -join "`n"; if (-not $lines.Count) { $d.Visibility = 'Collapsed' }
+    # L'autre note (contrôle du poste) mesure les réglages attendus, pas les pannes : dite à part pour ne pas les confondre.
+    $o = $el.FindName('O')
+    $o.Text = if ($null -ne $script:LastScore) { "Note distincte de la conformité du poste ($CheckLabel : $($script:LastScore) / 100), qui mesure les réglages attendus, pas les pannes." } else { "Mesure les pannes trouvées par les analyses ; la conformité des réglages est notée à part dans $CheckLabel." }
     # Détail du score au survol : points perdus, thème par thème.
     $el.ToolTip = Get-HealthScoreDetail @(foreach ($k in @($script:DiagResults.Keys)) { foreach ($r in $script:DiagResults[$k].Rows) { [pscustomobject]@{ Label = "$($script:DiagResults[$k].Label) · $($r.Label)"; State = $r.State; Raw = $r.Label } } }) 16
     Add-DiagContent $box $el
@@ -19413,7 +19417,20 @@ function Invoke-SelfTest {
     & $step 'Bilan avant / après' { Update-DiagScore; if (-not $script:DiagBoxes['::score'].Children.Count) { throw 'bilan absent' } }
     & $step 'Points à surveiller' { Update-DiagWatch }
     & $step 'Mémoire du poste et du client' { Update-PosteMemoryBox; [void](Get-PosteMemoryLines (Get-CurrentPosteMemory)) }
-    & $step 'Barre du diagnostic' { Update-DiagBar }
+    & $step 'Barre du diagnostic' {
+        Update-DiagBar
+        $m = Get-DiagToolMenus
+        if (@($m.Keys).Count -ne 3) { throw "$(@($m.Keys).Count) menu(s) au lieu de 3" }
+        foreach ($n in @($m.Keys)) { if (-not @($m[$n].Items).Count) { throw "menu $n vide" }; foreach ($t in $m[$n].Items) { if ($t[3] -isnot [scriptblock]) { throw "outil $($t[1]) sans action" } } }
+        # Thèmes repliés puis dépliés : la barre perd puis retrouve leurs boutons (choix d'affichage remis comme avant).
+        $was = $script:DiagThemesOpen
+        try {
+            Set-DiagThemesOpen $false; $closed = $script:DiagBoxes['::bar'].Children.Count
+            Set-DiagThemesOpen $true; $open = $script:DiagBoxes['::bar'].Children.Count
+            if ($open -ne $closed + 1) { throw "thèmes repliables : $closed bloc(s) repliés, $open dépliés" }
+        }
+        finally { Set-DiagThemesOpen $was }
+    }
     & $step 'Image de la vue Diagnostic' {
         $ContentScroll.ScrollToTop(); Update-UI
         Save-WindowImage (Join-Path $LogDir "AutoTest_$($Stamp)_diagnostic.png")
@@ -22774,11 +22791,90 @@ function Update-DiagEmpty {
     }
 }
 
+# Thèmes du diagnostic dépliés ou repliés : choix gardé pour le compte (ouverts par défaut).
+$script:DiagThemesOpen = "$((Get-ItemProperty -LiteralPath 'HKCU:\Software\XPhare\Affichage' -ErrorAction SilentlyContinue).ThemesOuverts)" -ne '0'
+function Set-DiagThemesOpen([bool]$On) {
+    $script:DiagThemesOpen = $On
+    try {
+        $key = 'HKCU:\Software\XPhare\Affichage'
+        if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force -ErrorAction Stop | Out-Null }
+        Set-ItemProperty -LiteralPath $key -Name ThemesOuverts -Value ([int]$On) -Type DWord -ErrorAction Stop
+    }
+    catch { Write-Log "Affichage des thèmes non enregistré (gardé pour cette fenêtre) : $($_.Exception.Message)" 'WARN' }
+    $script:DiagQuiet = $true
+    try { Update-DiagBar } finally { $script:DiagQuiet = $false }
+}
+
+# Outils de la barre, rangés en trois menus : @(icône, libellé, explication, action) par outil.
+# Ceux qui demandent des résultats d'analyse n'apparaissent qu'une fois une analyse faite.
+function Get-DiagToolMenus {
+    $has = [bool]$script:DiagResults.Count
+    $last = Get-LatestSnapshotFile
+    $sched = @(if (-not $AuditMode) { Get-SchedulableFixes })
+    $end = @(
+        , @('E8C7', $(if ($script:TicketNumber) { "Ticket n° $($script:TicketNumber)" } else { 'N° de ticket…' }), 'N° du ticket ou de la demande, repris dans le rapport, l''export et le mail, avec la durée de l''intervention', { Set-TicketNumber })
+        , @('E73E', 'Fin d''intervention', 'Vérifications à cocher avec le client, rapport (ticket, durée, vérifications), puis mail au client', { [void](Invoke-EndOfIntervention) }))
+    if ($has) {
+        $end += , @('E8A5', 'Rapport pour le client', 'Page imprimable (Imprimer > PDF) : problème signalé, santé avant / après, ce qui a été fait, reste à surveiller, détail des analyses', { [void](Export-DiagReport) })
+        $end += , @('E715', 'Envoyer le rapport par mail', 'Rapport pour le client joint à un brouillon Outlook (relu puis envoyé par vous) ; sans Outlook, messagerie par défaut', { $f = Export-DiagReport -NoOpen; if ($f) { Send-ReportMail $f } })
+    }
+    $end += , @('E77B', 'Page pour le client', 'Page simple, sans jargon, à montrer ou imprimer pour l''utilisateur : ce qui a été fait, ce qu''il reste à prévoir, conseils', { [void](Export-ClientHandover) })
+    $end += , @('E9F9', 'Journal des actions (preuve)', 'Tout ce que l''outil a fait sur ce poste pendant l''intervention, horodaté, en page imprimable et CSV, avec son empreinte SHA-256 (preuve en cas de litige ou pour l''assurance)', { [void](Export-ActionJournal) })
+    $end += , @('E7EE', 'Inventaire du poste', 'Matériel, n° de série et garantie, logiciels installés et mises à jour disponibles (winget), en page imprimable et CSV', { [void](Export-PosteInventory) })
+    if ($has) { $end += , @('E74E', 'Exporter le diagnostic (JSON)', 'Résultats des analyses dans un fichier JSON (dossier des journaux, et dossier commun s''il est réglé), à joindre à un ticket ou à rassembler pour le parc', { [void](Export-DiagJson) }) }
+    if ($script:GlpiUrl) { $end += , @('E898', 'Envoyer dans GLPI', "Ajoute la fiche de l'intervention en suivi du ticket GLPI et y joint le rapport (PDF) : $($script:GlpiUrl)", { Invoke-GlpiSend }) }
+
+    $fix = @(
+        , @('E9D9', 'Procédures d''intervention', 'Listes guidées : nouveau poste, PC lent, départ d''un salarié, après une attaque, revente ; étapes automatiques lancées par l''outil, le reste à cocher, tout noté dans la fiche', { Select-InterventionProcedure })
+        , @('E90F', 'Scénarios de réparation', 'Plusieurs corrections enchaînées dans l''ordre (réseau complet, Windows Update en profondeur…), arrêt au premier échec', { Select-DiagScenario })
+        , @('E8FD', 'Guides pas-à-pas', 'Étapes à cocher pour ce qui ne se corrige pas tout seul (imprimante réseau, profil Outlook…), notées dans la fiche', { Select-DiagGuide }))
+    if ($sched.Count) { $fix += , @('E823', "Au prochain démarrage · $($sched.Count) correction(s)", 'Corrections administrateur lancées par Windows au prochain démarrage (compte système), pour ce qui demande un redémarrage ou ne peut pas se faire pendant que le client travaille', { Invoke-ScheduleFixes }) }
+    $fix += , @('E722', 'Photo du système', 'Relève services, démarrage, pilotes, logiciels, tâches et réglages réseau, pour comparer après les corrections ou à la visite suivante', { [void](Save-SystemSnapshot) })
+    if ($last) { $fix += , @('E8F1', ('Comparer à la photo du {0:dd/MM HH:mm}' -f $last.LastWriteTime), 'Ce qui a changé sur le poste depuis la dernière photo (journal et rapport pour le client)', { Compare-WithSnapshot }) }
+    $fix += , @('E72E', 'Audit de sécurité (ANSSI / NIS2)', 'Mesures du guide d''hygiène de l''ANSSI vérifiées sur ce poste (lecture seule) et questions d''organisation au client : taux de conformité et plan d''action par priorité, en page imprimable et PDF', { [void](Export-SecurityAudit) })
+    $fix += , @('E703', 'Prise en main à distance', $(if ($script:RemoteToolSetting) { "Lance $($script:RemoteToolSetting) (réglé dans le catalogue)" } else { 'Lance l''Assistance rapide de Windows (autre outil : Réglage;PriseEnMain;… du catalogue)' }), { Start-RemoteSupport })
+
+    $cat = @(
+        , @('E80F', 'Parc de postes', 'Tableau de tous les diagnostics exportés d''un dossier : postes les plus fragiles, problèmes les plus fréquents', { Show-ParcReport })
+        , @('E9D5', 'Tester une règle', 'Essayer une ligne Contrôle du catalogue sur ce poste avant de l''écrire dans le fichier', { Test-CatalogRule })
+        , @('E70F', 'Modifier le catalogue', 'Éditeur du catalogue : lignes vérifiées une à une, commentaires gardés, règles suggérées par l''expérience de l''équipe', { Show-CatalogEditor }))
+
+    [ordered]@{
+        'Fin d''intervention' = @{ Glyph = 'E73E'; Items = $end }
+        'Dépannage'           = @{ Glyph = 'E90F'; Items = $fix }
+        'Catalogue et parc'   = @{ Glyph = 'E80F'; Items = $cat }
+    }
+}
+
+# Bouton qui ouvre la liste de ses outils sous lui (menu construit au clic : libellés à jour).
+function New-DiagMenuButton([string]$Name, [string]$Glyph) {
+    $b = New-IconButton $Glyph "$Name  ▾" 'XGhost' 's'
+    $b.Tag = $Name
+    $b.Add_Click({
+        param($s)
+        $menu = New-Object Windows.Controls.ContextMenu
+        foreach ($t in (Get-DiagToolMenus)[$s.Tag].Items) {
+            $mi = New-Object Windows.Controls.MenuItem
+            $mi.Header = $t[1]; $mi.ToolTip = $t[2]; $mi.Tag = $t[3]
+            $ic = New-Object Windows.Controls.TextBlock
+            $ic.Text = ConvertTo-Glyph $t[0]; $ic.FontFamily = $IconFont; $ic.FontSize = 12
+            $mi.Icon = $ic
+            $mi.Add_Click({ param($x) if (-not (Test-DiagBusyNotice)) { & $x.Tag } })
+            [void]$menu.Items.Add($mi)
+        }
+        $menu.PlacementTarget = $s
+        $menu.Placement = 'Bottom'
+        $menu.IsOpen = $true
+    })
+    $b
+}
+
+# Barre du diagnostic : ce que dit le client, puis une ligne d'actions (tout analyser, thèmes repliables, trois menus
+# d'outils) ; « Tout corriger » est dans le bloc « À traiter », au-dessus des points qu'il corrige.
 function Update-DiagBar {
     $box = $script:DiagBoxes['::bar']
     $box.Children.Clear()
     $Add = { param($e) [void]$box.Children.Add($e) }
-    # Par symptôme : ce que dit le client.
     $caption = { param($text) $c = New-Object Windows.Controls.TextBlock; $c.Text = $text; $c.FontFamily = 'Consolas'; $c.FontSize = 10; $c.FontWeight = 'Bold'; $c.Foreground = Get-Brush '#0067C0'; $c.Margin = New-Object Windows.Thickness 0, 2, 0, 8; $c }
     & $Add (& $caption 'CE QUE DIT LE CLIENT')
     $sym = New-Object Windows.Controls.WrapPanel
@@ -22793,110 +22889,64 @@ function Update-DiagBar {
         [void]$sym.Children.Add($b)
     }
     & $Add $sym
-    & $Add (& $caption 'OU PAR THÈME')
 
     $bar = New-Object Windows.Controls.WrapPanel
     $bar.Margin = New-Object Windows.Thickness 0, 0, 0, 6
-    $all = New-IconButton 'E9D9' 'TOUT ANALYSER' 'XPrimary'
+    $all = New-IconButton 'E9D9' 'TOUT ANALYSER' 'XPrimary' 'm'
     $all.ToolTip = 'Analyse les thèmes l''un après l''autre (environ une minute et demie), sauf « Réseau du client », lancé à part avec l''accord du client'
     $all.Add_Click({ foreach ($k in @($DiagThemes.Keys | Where-Object { -not $DiagThemes[$_].Manual })) { Invoke-DiagTheme $k } })
     [void]$bar.Children.Add($all)
-    $safe = @($(foreach ($res in $script:DiagResults.Values) { foreach ($r in $res.Rows) { if ($r.Fix -and $r.State -ne 'ok' -and $DiagFixes.Contains($r.Fix) -and $DiagFixes[$r.Fix].Safe) { $r.Fix } } }) | Sort-Object -Unique)
-    if ($safe.Count) {
-        $fixAll = New-IconButton 'E90F' "CORRIGER LES POINTS SÛRS · $($safe.Count)" 'XPrimary'
-        $fixAll.ToolTip = "Sans risque ni question, une seule demande de droits administrateur : $(($safe | ForEach-Object { $DiagFixes[$_].Label }) -join ', ')"
-        $fixAll.Add_Click({ Invoke-DiagSafeFixes })
-        [void]$bar.Children.Add($fixAll)
+    # Thèmes repliés : l'analyse en cours et la file restent lisibles sur le bouton.
+    $busy = if ($DiagThemes.Contains("$script:DiagBusy")) { " · en cours : $($DiagThemes[$script:DiagBusy].Label)" } else { '' }
+    $wait = @($script:DiagThemeQueue).Count
+    $tg = New-IconButton $(if ($script:DiagThemesOpen) { 'E70E' } else { 'E70D' }) "Par thème · $($DiagThemes.Count)$busy$(if ($wait) { " · $wait en attente" })" 'XGhost' 'm'
+    $tg.ToolTip = if ($script:DiagThemesOpen) { 'Replier les thèmes (choix gardé au prochain lancement)' } else { 'Afficher les thèmes pour en analyser un seul (choix gardé au prochain lancement)' }
+    if ($busy -or $wait) { $tg.BorderBrush = Get-Brush '#4DA3FF' }
+    $tg.Add_Click({ Set-DiagThemesOpen (-not $script:DiagThemesOpen) })
+    [void]$bar.Children.Add($tg)
+    $menus = Get-DiagToolMenus
+    foreach ($n in @($menus.Keys)) {
+        $label = if ($n -eq 'Fin d''intervention' -and $script:TicketNumber) { "$n · ticket $($script:TicketNumber)" } else { $n }
+        $mb = New-DiagMenuButton $n $menus[$n].Glyph
+        $mb.FindName('Label').Text = "$label  ▾"
+        $mb.ToolTip = ($menus[$n].Items | ForEach-Object { $_[1] }) -join ' · '
+        $mb.Margin = New-Object Windows.Thickness 0, 0, 8, 8
+        $mb.VerticalAlignment = 'Center'
+        [void]$bar.Children.Add($mb)
     }
-    # Tout corriger : toutes les corrections des points à voir, choisies en une fois (une seule question).
-    $bulk = @(Get-BulkFixList '')
-    if ($bulk.Count) {
-        $every = New-IconButton 'E945' "TOUT CORRIGER · $($bulk.Count) CORRECTION(S)" 'XPrimary'
-        $every.ToolTip = "Toutes les corrections des points à voir, cochées en une fois puis lancées dans la file (trois en même temps au plus) ; les sensibles (désinstallation, redémarrage) proposées décochées, redémarrage demandé une seule fois à la fin. Les outils à ouvrir restent à faire à la main."
-        $every.Add_Click({ Invoke-DiagFixAll '' })
-        [void]$bar.Children.Add($every)
-    }
-    foreach ($k in $DiagThemes.Keys) {
-        $t = $DiagThemes[$k]
-        # Thème en cours d'analyse ou en attente : marqué sur son bouton (le bouton reste actif).
-        $state = if ($script:DiagBusy -eq $k) { ' · en cours…' } elseif ($script:DiagThemeQueue -contains $k) { ' · en attente' } else { '' }
-        $b = New-IconButton $t.Glyph "$($t.Label)$state"
-        $b.ToolTip = $t.Hint
-        $b.Tag = $k
-        if ($state) { $b.BorderBrush = Get-Brush '#0067C0' }
-        $b.Add_Click({ param($s) Invoke-DiagTheme $s.Tag })
-        [void]$bar.Children.Add($b)
-    }
-    & $Add $bar
-    # Annulation et export : seulement quand il y a quelque chose à annuler ou à exporter.
-    $more = New-Object Windows.Controls.WrapPanel
-    $more.Margin = New-Object Windows.Thickness 0, 0, 0, 6
+    # Annulation et session administrateur : visibles seulement quand elles existent (à ne pas manquer).
     $undo = @(Get-UndoEntries | Select-Object -First 1)
     if ($undo.Count) {
         $u = New-IconButton 'E7A7' "Annuler : $($undo[0].Label)" 'XGhost' 's'
         $u.ToolTip = 'Remet les réglages relevés juste avant cette correction ({0:dd/MM à HH:mm}), ou ouvre la Restauration du système' -f $undo[0].Date
+        $u.VerticalAlignment = 'Center'
         $u.Add_Click({ Invoke-DiagUndo })
-        [void]$more.Children.Add($u)
+        [void]$bar.Children.Add($u)
     }
     if ($AdminAgent.Pipe -and -not $IsAdmin) {
         $ag = New-IconButton 'E72E' 'Fermer la session administrateur' 'XGhost' 's'
         $ag.ToolTip = "Session administrateur ouverte à $('{0:HH:mm}' -f $AdminAgent.Started) : les corrections ne redemandent pas d'autorisation. La fermer : une autorisation sera demandée à chaque correction (elle se ferme aussi avec XPhare)."
+        $ag.VerticalAlignment = 'Center'
         $ag.Add_Click({ Stop-AdminAgent; Update-DiagView '' })
-        [void]$more.Children.Add($ag)
+        [void]$bar.Children.Add($ag)
     }
-    $sched = @(Get-SchedulableFixes)
-    if ($sched.Count -and -not $AuditMode) {
-        $s = New-IconButton 'E823' "Au prochain démarrage · $($sched.Count)" 'XGhost' 's'
-        $s.ToolTip = 'Corrections administrateur lancées par Windows au prochain démarrage (compte système), pour ce qui demande un redémarrage ou ne peut pas se faire pendant que le client travaille'
-        $s.Add_Click({ Invoke-ScheduleFixes })
-        [void]$more.Children.Add($s)
+    & $Add $bar
+
+    if (-not $script:DiagThemesOpen) { return }
+    $th = New-Object Windows.Controls.WrapPanel
+    $th.Margin = New-Object Windows.Thickness 0, 0, 0, 6
+    foreach ($k in $DiagThemes.Keys) {
+        $t = $DiagThemes[$k]
+        # Thème en cours d'analyse ou en attente : marqué sur son bouton (le bouton reste actif).
+        $state = if ($script:DiagBusy -eq $k) { ' · en cours…' } elseif ($script:DiagThemeQueue -contains $k) { ' · en attente' } else { '' }
+        $b = New-IconButton $t.Glyph "$($t.Label)$state" 'XGhost' 'm'
+        $b.ToolTip = $t.Hint
+        $b.Tag = $k
+        if ($state) { $b.BorderBrush = Get-Brush '#4DA3FF' }
+        $b.Add_Click({ param($s) Invoke-DiagTheme $s.Tag })
+        [void]$th.Children.Add($b)
     }
-    if ($script:DiagResults.Count) {
-        $rp = New-IconButton 'E8A5' 'Rapport pour le client' 'XGhost' 's'
-        $rp.ToolTip = 'Page imprimable (Imprimer > PDF) : problème signalé, santé avant / après, ce qui a été fait, reste à surveiller, détail des analyses'
-        $rp.Add_Click({ if (-not (Test-DiagBusyNotice)) { [void](Export-DiagReport) } })
-        [void]$more.Children.Add($rp)
-        $x = New-IconButton 'E74E' 'Exporter le diagnostic (JSON)' 'XGhost' 's'
-        $x.ToolTip = 'Résultats des analyses dans un fichier JSON (dossier des journaux, et dossier commun s''il est réglé), à joindre à un ticket ou à rassembler pour le parc'
-        $x.Add_Click({ [void](Export-DiagJson) })
-        [void]$more.Children.Add($x)
-    }
-    if ($script:DiagResults.Count) {
-        $mail = New-IconButton 'E715' 'Envoyer le rapport par mail' 'XGhost' 's'
-        $mail.ToolTip = 'Rapport pour le client joint à un brouillon Outlook (relu puis envoyé par vous) ; sans Outlook, messagerie par défaut'
-        $mail.Add_Click({ $f = Export-DiagReport -NoOpen; if ($f) { Send-ReportMail $f } })
-        [void]$more.Children.Add($mail)
-    }
-    $last = Get-LatestSnapshotFile
-    $tools = @(
-        @('E8C7', $(if ($script:TicketNumber) { "Ticket n° $($script:TicketNumber)" } else { 'N° de ticket' }), 'N° du ticket ou de la demande, repris dans le rapport, l''export et le mail, avec la durée de l''intervention', { Set-TicketNumber }),
-        @('E73E', 'Fin d''intervention', 'Vérifications à cocher avec le client, rapport (ticket, durée, vérifications), puis mail au client', { [void](Invoke-EndOfIntervention) }),
-        @('E9D9', 'Procédures d''intervention', 'Listes guidées : nouveau poste, PC lent, départ d''un salarié, après une attaque, revente ; étapes automatiques lancées par l''outil, le reste à cocher, tout noté dans la fiche', { Select-InterventionProcedure }),
-        @('E90F', 'Scénarios de réparation', 'Plusieurs corrections enchaînées dans l''ordre (réseau complet, Windows Update en profondeur…), arrêt au premier échec', { Select-DiagScenario }),
-        @('E722', 'Photo du système', 'Relève services, démarrage, pilotes, logiciels, tâches et réglages réseau, pour comparer après les corrections ou à la visite suivante', { [void](Save-SystemSnapshot) }))
-    if ($last) { $tools += , @('E8F1', ('Comparer à la photo du {0:dd/MM HH:mm}' -f $last.LastWriteTime), 'Ce qui a changé sur le poste depuis la dernière photo (journal et rapport pour le client)', { Compare-WithSnapshot }) }
-    $tools += , @('E77B', 'Page pour le client', 'Page simple, sans jargon, à montrer ou imprimer pour l''utilisateur : ce qui a été fait, ce qu''il reste à prévoir, conseils', { [void](Export-ClientHandover) })
-    $tools += , @('E72E', 'Audit de sécurité (ANSSI / NIS2)', 'Mesures du guide d''hygiène de l''ANSSI vérifiées sur ce poste (lecture seule) et questions d''organisation au client : taux de conformité et plan d''action par priorité, en page imprimable et PDF', { [void](Export-SecurityAudit) })
-    $tools += , @('E9F9', 'Journal des actions (preuve)', 'Tout ce que l''outil a fait sur ce poste pendant l''intervention, horodaté, en page imprimable et CSV, avec son empreinte SHA-256 (preuve en cas de litige ou pour l''assurance)', { [void](Export-ActionJournal) })
-    if ($script:GlpiUrl) { $tools += , @('E898', 'Envoyer dans GLPI', "Ajoute la fiche de l'intervention en suivi du ticket GLPI et y joint le rapport (PDF) : $($script:GlpiUrl)", { Invoke-GlpiSend }) }
-    $tools += , @('E703', 'Prise en main à distance', $(if ($script:RemoteToolSetting) { "Lance $($script:RemoteToolSetting) (réglé dans le catalogue)" } else { 'Lance l''Assistance rapide de Windows (autre outil : Réglage;PriseEnMain;… du catalogue)' }), { Start-RemoteSupport })
-    $tools += , @('E7EE', 'Inventaire du poste', 'Matériel, n° de série et garantie, logiciels installés et mises à jour disponibles (winget), en page imprimable et CSV', { [void](Export-PosteInventory) })
-    foreach ($b in $tools) {
-        $g = New-IconButton $b[0] $b[1] 'XGhost' 's'
-        $g.ToolTip = $b[2]; $g.Tag = $b[3]
-        $g.Add_Click({ param($s) if (-not (Test-DiagBusyNotice)) { & $s.Tag } })
-        [void]$more.Children.Add($g)
-    }
-    foreach ($b in @(@('E8FD', 'Guides pas-à-pas', 'Étapes à cocher pour ce qui ne se corrige pas tout seul (imprimante réseau, profil Outlook…), notées dans la fiche', { Select-DiagGuide }),
-                     @('E9D5', 'Tester une règle', 'Essayer une ligne Contrôle du catalogue sur ce poste avant de l''écrire dans le fichier', { Test-CatalogRule }),
-                     @('E80F', 'Parc de postes', 'Tableau de tous les diagnostics exportés d''un dossier : postes les plus fragiles, problèmes les plus fréquents', { Show-ParcReport }),
-                     @('E70F', 'Modifier le catalogue', 'Éditeur du catalogue : lignes vérifiées une à une, commentaires gardés, règles suggérées par l''expérience de l''équipe', { Show-CatalogEditor }))) {
-        $g = New-IconButton $b[0] $b[1] 'XGhost' 's'
-        $g.ToolTip = $b[2]; $g.Tag = $b[3]
-        $g.Add_Click({ param($s) if (-not (Test-DiagBusyNotice)) { & $s.Tag } })
-        [void]$more.Children.Add($g)
-    }
-    if ($more.Children.Count) { & $Add $more }
+    & $Add $th
 }
 
 # Zone « Décrire le problème » : texte libre ou code d'erreur, Entrée pour chercher.
@@ -23269,7 +23319,7 @@ function New-HealthGauge($Checks) {
       </StackPanel>
     </Grid>
     <StackPanel Grid.Column="1" Margin="26,0,0,0" VerticalAlignment="Center">
-      <TextBlock Text="SANTÉ DU POSTE" FontFamily="Consolas" FontSize="10" FontWeight="Bold" Foreground="#0067C0"/>
+      <TextBlock Text="CONFORMITÉ DU POSTE · RÉGLAGES ATTENDUS" FontFamily="Consolas" FontSize="10" FontWeight="Bold" Foreground="#0067C0"/>
       <TextBlock Text="$verdict" FontSize="22" FontWeight="Bold" Foreground="$color" Margin="0,6,0,0"/>
       <TextBlock Text="$(ConvertTo-XmlText $hint)" FontSize="12.5" Foreground="#9A9AA3" Margin="0,4,0,12" TextWrapping="Wrap"/>
       <StackPanel Orientation="Horizontal">
