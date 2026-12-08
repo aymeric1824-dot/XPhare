@@ -1,0 +1,18 @@
+# Jamais dans le dépôt : installateurs, fiches, rapports et fichiers écrits par l'outil.
+*.exe
+*.msi
+*.zip
+Fiches/
+Depannage/
+RDS/
+Logs/
+XPhare_Durees.csv
+XPhare_Solutions*.csv
+XPhare_Demarrage.json
+XPhare_Session.json
+XPhare_Empreintes.csv
+.ruff_cache/
+XPhare_Gains.csv
+XPhare_Visites.csv
+XPhare_GLPI.dat
+Listes/

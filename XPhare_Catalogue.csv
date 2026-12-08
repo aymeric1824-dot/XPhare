@@ -1,0 +1,89 @@
+﻿# Catalogue XPhare : modifiable dans Excel ou le Bloc-notes (séparateur point-virgule).
+# Type : Désinstaller = logiciel de « Programmes et fonctionnalités » (vos logiciels métier ou d'essai à retirer)
+#        Application = application du Microsoft Store (nom du paquet)
+#        Épingle = raccourci du menu Démarrer à proposer pour la barre des tâches (ex. Sage.lnk)
+# Nom : nom affiché ou nom du paquet, * remplace n'importe quel texte. Coché : Oui, Non, ou Masquer (ne plus proposer).
+Type;Nom;Libellé;Coché;Thème;Correction;Mots-clés;Si
+Désinstaller;McAfee*;McAfee (antivirus d'essai);Oui
+Désinstaller;Norton*;Norton (antivirus d'essai);Oui
+Désinstaller;WildTangent*;WildTangent Games;Oui
+Désinstaller;ExpressVPN*;ExpressVPN (essai);Oui
+Désinstaller;Booking.com*;Booking.com;Oui
+Désinstaller;Dropbox*Promotion*;Dropbox (promotion constructeur);Oui
+Désinstaller;Microsoft 365 - *;Microsoft 365 préinstallé (version d'essai);Non
+Désinstaller;Microsoft OneNote - *;OneNote préinstallé;Non
+Désinstaller;Dell SupportAssist*;Dell SupportAssist;Non
+Désinstaller;HP Wolf Security*;HP Wolf Security;Non
+Application;Microsoft.GamingApp;Xbox;Oui
+Application;Microsoft.XboxApp;Xbox (ancienne application);Oui
+Application;Microsoft.XboxGamingOverlay;Xbox Game Bar;Non
+Application;Microsoft.Xbox.TCUI;Xbox (composant TCUI);Oui
+Application;Microsoft.XboxSpeechToTextOverlay;Xbox (dictée);Oui
+Application;Microsoft.MicrosoftSolitaireCollection;Solitaire Collection;Oui
+Application;Clipchamp.Clipchamp;Clipchamp;Oui
+Application;Microsoft.BingNews;Actualités;Non
+Application;Microsoft.BingWeather;Météo;Non
+Application;Microsoft.BingSearch;Recherche Bing;Oui
+Application;Microsoft.GetHelp;Obtenir de l'aide;Oui
+Application;Microsoft.Getstarted;Astuces;Oui
+Application;Microsoft.MicrosoftOfficeHub;Microsoft 365 (Office) : application d'accueil;Non
+Application;Microsoft.People;Contacts;Oui
+Application;Microsoft.WindowsFeedbackHub;Hub de commentaires;Oui
+Application;Microsoft.WindowsMaps;Cartes;Oui
+Application;Microsoft.ZuneVideo;Films et TV;Non
+Application;Microsoft.ZuneMusic;Lecteur multimédia;Non
+Application;Microsoft.YourPhone;Mobile connecté;Non
+Application;MicrosoftTeams;Teams (personnel);Oui
+Application;Microsoft.Todos;Microsoft To Do;Oui
+Application;Microsoft.PowerAutomateDesktop;Power Automate;Oui
+Application;Microsoft.MixedReality.Portal;Portail de réalité mixte;Oui
+Application;Microsoft.SkypeApp;Skype;Oui
+Application;Microsoft.549981C3F5F10;Cortana;Oui
+Application;Microsoft.Copilot;Copilot;Non
+Application;microsoft.windowscommunicationsapps;Courrier et Calendrier (abandonné);Oui
+Application;Microsoft.MicrosoftStickyNotes;Pense-bêtes;Non
+Application;*CandyCrush*;Candy Crush;Oui
+Application;SpotifyAB.SpotifyMusic;Spotify;Oui
+Application;Disney.*;Disney+;Oui
+Application;*TikTok*;TikTok;Oui
+Application;Facebook.*;Facebook / Instagram;Oui
+Application;AmazonVideo.PrimeVideo;Prime Video;Oui
+# Internet = logiciel téléchargé depuis Internet (identifiant winget, voir « winget search nom »). Masquer = ne plus proposer.
+Internet;Microsoft365;Microsoft 365;Oui
+Internet;Google.Chrome;Google Chrome;Oui
+Internet;Mozilla.Firefox.fr;Mozilla Firefox;Oui
+Internet;Adobe.Acrobat.Reader.64-bit;Adobe Acrobat Reader;Oui
+Internet;7zip.7zip;7-Zip;Oui
+Internet;VideoLAN.VLC;VLC media player;Oui
+# Réseau = serveur ou appareil du client testé par Diagnostic > Réseau du client : hôte:ports, libellé (ex. lignes ci-dessous, à recopier sans le #)
+# Réseau;srv-fichiers:445;Serveur de fichiers;Oui
+# Réseau;192.168.1.20:9100,80;Copieur de l'accueil;Oui
+# Alerte = règle vérifiée sur le poste, signalée en haut de l'outil, dans le contrôle du poste et la fiche. Nom : Présent:motif (ne doit plus être installé), Absent:motif (doit être installé), Service:nom (doit tourner). Coché : Erreur, Avertissement ou Masquer
+Alerte;Présent:McAfee*;Antivirus McAfee encore installé : à désinstaller;Erreur
+Alerte;Présent:Norton*;Antivirus Norton encore installé : à désinstaller;Erreur
+# Exemples pour un client précis (à mettre dans son catalogue XPhare_Catalogue_<Nom>.csv, pas ici, pour rester valable partout) :
+# Alerte;Absent:Sophos Endpoint*;Antivirus Sophos (Endpoint Agent) absent : à installer;Erreur
+# Alerte;Service:Sophos MCS Agent;Service Sophos arrêté;Erreur
+# Niveau Info (colonne Coché, Alerte ou Contrôle) : le point est affiché mais ne fait pas baisser le score de santé.
+# Contrôle = vérification ajoutée au Diagnostic, sans code. Nom : Service:nom | Registre:HKLM\chemin\Valeur=1 (ou !=, <, >, Valeur seule = doit exister, Valeur! = ne doit pas exister)
+#            | Événement:System/7031,7034/7 (journal/ids/jours) | Port:hôte:port | Fichier:chemin (Fichier!: = absent) | Logiciel:motif (Logiciel!: = absent)
+#            Coché : Erreur, Avertissement ou Masquer. Thème : Impression, Réseau… (vide = « Contrôles du catalogue »). Correction : identifiant d'une correction de l'outil (ex. SpoolerStart). Mots-clés : pour la recherche.
+# Exemples (à recopier sans le #) :
+# Contrôle;Service:Sage Batigest*;Service Sage démarré;Erreur;;;sage logiciel métier
+# Contrôle;Port:srv-sage:1433;Serveur SQL de Sage joignable;Erreur;Réseau du client;;sage sql base
+# Contrôle;Registre:HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU\NoAutoUpdate!=1;Mises à jour automatiques non bloquées;Avertissement;Windows Update
+# Contrôle;Événement:System/7031,7034/7;Aucun service arrêté brutalement (7 jours);Avertissement;Stabilité
+# Marque = nom et couleur affichés dans l'outil et les rapports :
+# Marque;Nom;Ma société
+# Marque;Couleur;#2E7D32
+# Guide = pas-à-pas à cocher, noté dans la fiche. Libellé : étapes séparées par | ; Thème facultatif ; Mots-clés pour la recherche :
+# Guide;Scanner du copieur vers un dossier;Vérifier le partage Scans sur le PC | Vérifier le compte utilisé par le copieur | Tester un scan;;Impression;;scanner numérisation copieur
+# Réglage = Réglage;Partage;\\serveur\Techniciens (expérience, diagnostics et rapports partagés) ou Réglage;Audit;Oui (lecture seule)
+# Réglage;Antivirus;Sophos* : antivirus exigé chez ce client (sinon, n'importe quel antivirus actif et à jour convient)
+# Si (colonne 8, toute ligne) : la ligne ne vaut que sur les postes concernés. Domaine:motif, Poste:motif, Logiciel:motif, ! devant = sauf, & entre plusieurs :
+# Contrôle;Service:Sage*;Service Sage démarré;Erreur;;;sage;Logiciel:Sage*
+# Catalogue d'un client : XPhare_Catalogue_<Nom>.csv à côté de ce fichier, lu en plus quand <Nom> est le domaine du poste ou le début de son nom.
+# Fin = vérification de fin d'intervention (bouton « Fin d'intervention ») : Coché Oui (cochée d'avance), Non, ou Masquer (retire une vérification par défaut) :
+# Fin;Le logiciel Sage s'ouvre et se connecte à sa base;;Non
+# Fin;La sauvegarde est active et récente;;Masquer
+# Modifiable aussi dans l'outil : Diagnostic > « Modifier le catalogue » (lignes vérifiées, commentaires gardés, copie .bak).

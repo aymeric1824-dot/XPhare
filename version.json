@@ -1,0 +1,8 @@
+{
+    "version":  "2026.12.08.3",
+    "fichier":  "XPhare.ps1",
+    "sha256":  "F618C78ED89D08E88F644CACB5EBF668CDDDC2687F4231F755F342CC706B7573",
+    "date":  "2026-12-08",
+    "signe":  false,
+    "notes":  "Analyse des coupures Bureau à distance intégrée à l\u0027outil (boutons des vues Poste et Serveur) : plus de fichier XPhare_AnalyseRDS.ps1 séparé."
+}
