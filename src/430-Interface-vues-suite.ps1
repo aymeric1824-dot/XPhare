@@ -14,7 +14,7 @@ function Show-Diag {
     # Un bloc par partie (barre, causes probables, chaque thème, mesures) : une analyse qui commence ou finit
     # ne redessine que son bloc, pas toute la page (lent avec beaucoup de résultats).
     $script:DiagBoxes = [ordered]@{}
-    foreach ($k in @('::search', '::found', '::bar', '::empty', '::score', '::session', '::memory', '::watch', '::causes') + @($DiagThemes.Keys) + @('Monitor', 'Recorder')) {
+    foreach ($k in @('::search', '::found', '::bar', '::empty', '::score', '::todo', '::session', '::memory', '::watch', '::causes') + @($DiagThemes.Keys) + @('Monitor', 'Recorder')) {
         $box = New-Object Windows.Controls.StackPanel
         $script:DiagBoxes[$k] = $box
         [void]$ContentPanel.Children.Add($box)
@@ -26,12 +26,21 @@ function Show-Diag {
     Start-Entrance $script:DiagBoxes['::bar'] 0
     $script:EntranceIndex = 1
     Update-DiagScore
+    Update-DiagTodo
     Update-DiagSessionBox
     Update-PosteMemoryBox
     Update-DiagWatch
     Update-DiagCauses
     foreach ($k in @($DiagThemes.Keys) + @('Monitor', 'Recorder')) { Update-DiagSection $k -Keep }
     Update-DiagEmpty
+}
+
+# Outil lancé pendant une analyse (photo, audit, rapport…) : il attend la fin ; le dire plutôt que griser la barre.
+function Test-DiagBusyNotice {
+    if (-not $script:DiagBusy) { return $false }
+    $what = if ($DiagThemes.Contains("$script:DiagBusy")) { "analyse « $($DiagThemes[$script:DiagBusy].Label) »" } else { 'action' }
+    Show-Toast "Une $what est en cours : relancer dans quelques secondes (les corrections, elles, partent tout de suite dans la file)" 'info'
+    $true
 }
 
 # Bloc de la page Diagnostic : élément ajouté avec son animation d'apparition (les premiers seulement).
@@ -74,6 +83,7 @@ function Update-DiagViewNow([string]$Key) {
     Update-DiagBar
     $script:EntranceIndex = 0
     Update-DiagScore
+    Update-DiagTodo
     Update-DiagSessionBox
     Update-DiagWatch
     Update-DiagCauses
@@ -116,7 +126,6 @@ function Update-DiagBar {
         $b = New-IconButton $s.Glyph $s.Label 'XGhost' 'm'
         $b.ToolTip = "Analyse : $(($s.Keys | ForEach-Object { $DiagThemes[$_].Label }) -join ', '), puis regroupe les causes probables en tête."
         $b.Tag = $i
-        $b.IsEnabled = -not $script:DiagBusy
         if ($script:DiagSymptom -eq $s) { $b.BorderBrush = Get-Brush '#0067C0' }
         $b.Add_Click({ param($x) Invoke-DiagSymptom $x.Tag })
         [void]$sym.Children.Add($b)
@@ -128,14 +137,12 @@ function Update-DiagBar {
     $bar.Margin = New-Object Windows.Thickness 0, 0, 0, 6
     $all = New-IconButton 'E9D9' 'TOUT ANALYSER' 'XPrimary'
     $all.ToolTip = 'Analyse les thèmes l''un après l''autre (environ une minute et demie), sauf « Réseau du client », lancé à part avec l''accord du client'
-    $all.IsEnabled = -not $script:DiagBusy
     $all.Add_Click({ foreach ($k in @($DiagThemes.Keys | Where-Object { -not $DiagThemes[$_].Manual })) { Invoke-DiagTheme $k } })
     [void]$bar.Children.Add($all)
     $safe = @($(foreach ($res in $script:DiagResults.Values) { foreach ($r in $res.Rows) { if ($r.Fix -and $r.State -ne 'ok' -and $DiagFixes.Contains($r.Fix) -and $DiagFixes[$r.Fix].Safe) { $r.Fix } } }) | Sort-Object -Unique)
     if ($safe.Count) {
         $fixAll = New-IconButton 'E90F' "CORRIGER LES POINTS SÛRS · $($safe.Count)" 'XPrimary'
         $fixAll.ToolTip = "Sans risque ni question, une seule demande de droits administrateur : $(($safe | ForEach-Object { $DiagFixes[$_].Label }) -join ', ')"
-        $fixAll.IsEnabled = -not $script:DiagBusy
         $fixAll.Add_Click({ Invoke-DiagSafeFixes })
         [void]$bar.Children.Add($fixAll)
     }
@@ -144,16 +151,17 @@ function Update-DiagBar {
     if ($bulk.Count) {
         $every = New-IconButton 'E945' "TOUT CORRIGER · $($bulk.Count)" 'XPrimary'
         $every.ToolTip = "Toutes les corrections des points à voir, cochées en une fois puis lancées dans la file (trois en même temps au plus) ; les sensibles (désinstallation, redémarrage) proposées décochées, redémarrage demandé une seule fois à la fin. Les outils à ouvrir restent à faire à la main."
-        $every.IsEnabled = -not $script:DiagBusy
         $every.Add_Click({ Invoke-DiagFixAll '' })
         [void]$bar.Children.Add($every)
     }
     foreach ($k in $DiagThemes.Keys) {
         $t = $DiagThemes[$k]
-        $b = New-IconButton $t.Glyph $t.Label
+        # Thème en cours d'analyse ou en attente : marqué sur son bouton (le bouton reste actif).
+        $state = if ($script:DiagBusy -eq $k) { ' · en cours…' } elseif ($script:DiagThemeQueue -contains $k) { ' · en attente' } else { '' }
+        $b = New-IconButton $t.Glyph "$($t.Label)$state"
         $b.ToolTip = $t.Hint
         $b.Tag = $k
-        $b.IsEnabled = -not $script:DiagBusy
+        if ($state) { $b.BorderBrush = Get-Brush '#0067C0' }
         $b.Add_Click({ param($s) Invoke-DiagTheme $s.Tag })
         [void]$bar.Children.Add($b)
     }
@@ -165,7 +173,6 @@ function Update-DiagBar {
     if ($undo.Count) {
         $u = New-IconButton 'E7A7' "Annuler : $($undo[0].Label)" 'XGhost' 's'
         $u.ToolTip = 'Remet les réglages relevés juste avant cette correction ({0:dd/MM à HH:mm}), ou ouvre la Restauration du système' -f $undo[0].Date
-        $u.IsEnabled = -not $script:DiagBusy
         $u.Add_Click({ Invoke-DiagUndo })
         [void]$more.Children.Add($u)
     }
@@ -179,15 +186,13 @@ function Update-DiagBar {
     if ($sched.Count -and -not $AuditMode) {
         $s = New-IconButton 'E823' "Au prochain démarrage · $($sched.Count)" 'XGhost' 's'
         $s.ToolTip = 'Corrections administrateur lancées par Windows au prochain démarrage (compte système), pour ce qui demande un redémarrage ou ne peut pas se faire pendant que le client travaille'
-        $s.IsEnabled = -not $script:DiagBusy
         $s.Add_Click({ Invoke-ScheduleFixes })
         [void]$more.Children.Add($s)
     }
     if ($script:DiagResults.Count) {
         $rp = New-IconButton 'E8A5' 'Rapport pour le client' 'XGhost' 's'
         $rp.ToolTip = 'Page imprimable (Imprimer > PDF) : problème signalé, santé avant / après, ce qui a été fait, reste à surveiller, détail des analyses'
-        $rp.IsEnabled = -not $script:DiagBusy
-        $rp.Add_Click({ [void](Export-DiagReport) })
+        $rp.Add_Click({ if (-not (Test-DiagBusyNotice)) { [void](Export-DiagReport) } })
         [void]$more.Children.Add($rp)
         $x = New-IconButton 'E74E' 'Exporter le diagnostic (JSON)' 'XGhost' 's'
         $x.ToolTip = 'Résultats des analyses dans un fichier JSON (dossier des journaux, et dossier commun s''il est réglé), à joindre à un ticket ou à rassembler pour le parc'
@@ -197,7 +202,6 @@ function Update-DiagBar {
     if ($script:DiagResults.Count) {
         $mail = New-IconButton 'E715' 'Envoyer le rapport par mail' 'XGhost' 's'
         $mail.ToolTip = 'Rapport pour le client joint à un brouillon Outlook (relu puis envoyé par vous) ; sans Outlook, messagerie par défaut'
-        $mail.IsEnabled = -not $script:DiagBusy
         $mail.Add_Click({ $f = Export-DiagReport -NoOpen; if ($f) { Send-ReportMail $f } })
         [void]$more.Children.Add($mail)
     }
@@ -218,8 +222,7 @@ function Update-DiagBar {
     foreach ($b in $tools) {
         $g = New-IconButton $b[0] $b[1] 'XGhost' 's'
         $g.ToolTip = $b[2]; $g.Tag = $b[3]
-        $g.IsEnabled = -not $script:DiagBusy
-        $g.Add_Click({ param($s) & $s.Tag })
+        $g.Add_Click({ param($s) if (-not (Test-DiagBusyNotice)) { & $s.Tag } })
         [void]$more.Children.Add($g)
     }
     foreach ($b in @(@('E8FD', 'Guides pas-à-pas', 'Étapes à cocher pour ce qui ne se corrige pas tout seul (imprimante réseau, profil Outlook…), notées dans la fiche', { Select-DiagGuide }),
@@ -228,8 +231,7 @@ function Update-DiagBar {
                      @('E70F', 'Modifier le catalogue', 'Éditeur du catalogue : lignes vérifiées une à une, commentaires gardés, règles suggérées par l''expérience de l''équipe', { Show-CatalogEditor }))) {
         $g = New-IconButton $b[0] $b[1] 'XGhost' 's'
         $g.ToolTip = $b[2]; $g.Tag = $b[3]
-        $g.IsEnabled = -not $script:DiagBusy
-        $g.Add_Click({ param($s) & $s.Tag })
+        $g.Add_Click({ param($s) if (-not (Test-DiagBusyNotice)) { & $s.Tag } })
         [void]$more.Children.Add($g)
     }
     if ($more.Children.Count) { & $Add $more }
@@ -296,7 +298,6 @@ function Update-DiagSearchResults {
             if ($a.Kind -eq 'Fix') { $b.ToolTip = $DiagFixes[$a.Key].Help }
             $b.Tag = $a
             if ($a.Kind -eq 'Fix') { Add-FixPreviewMenu $b }
-            $b.IsEnabled = $a.Kind -eq 'Web' -or -not $script:DiagBusy
             $b.Add_Click({ param($s) Invoke-SearchAction $s.Tag })
             [void]$row.FindName('A').Children.Add($b)
         }
@@ -341,7 +342,8 @@ function Update-DiagCauses {
     if (-not $s) { return }
     $pending = @($s.Keys | Where-Object { $script:DiagBusy -eq $_ -or -not $script:DiagResults.Contains($_) })
     $found = @(@(foreach ($k in $s.Keys) { if ($script:DiagResults.Contains($k)) { foreach ($r in $script:DiagResults[$k].Rows | Where-Object State -ne 'ok') {
-        [pscustomobject]@{ Label = "$($DiagThemes[$k].Label) · $($r.Label)"; State = $r.State; Detail = $r.Detail; Fix = $r.Fix; Theme = $k } } } }) |
+        $c = $r.PSObject.Copy(); $c | Add-Member -NotePropertyName Display -NotePropertyValue "$($DiagThemes[$k].Label) · $($r.Label)" -Force
+        $c | Add-Member -NotePropertyName Theme -NotePropertyValue $k -Force; $c } } }) |
         Sort-Object @{ Expression = { if ($_.State -eq 'err') { 0 } else { 1 } } })
     Add-DiagContent $box (New-SectionHeader '00' "Causes probables · $($s.Label)$(if ($pending.Count) { ' · analyse en cours…' })" $s.Glyph)
     foreach ($r in $found) { Add-DiagContent $box (New-CheckRow $r $r.Theme) }
@@ -366,8 +368,8 @@ function Update-DiagSection([string]$Key, [switch]$Keep) {
     }
     $t = $DiagThemes[$Key]
     if (-not $res -and $script:DiagBusy -ne $Key) { return }
-    $label = if ($script:DiagBusy -eq $Key) { "$($t.Label) · analyse en cours…" }
-             else { $w = @($res.Rows | Where-Object State -ne 'ok').Count; '{0} · {1} · {2:HH:mm}' -f $t.Label, $(if ($w) { "$w à voir" } else { 'rien à signaler' }), $res.Time }
+    $label = if ($script:DiagBusy -eq $Key -and -not $res) { "$($t.Label) · analyse en cours…" }
+             else { $w = @($res.Rows | Where-Object State -ne 'ok').Count; '{0} · {1} · {2:HH:mm}{3}' -f $t.Label, $(if ($w) { "$w à voir" } else { 'rien à signaler' }), $res.Time, $(if ($script:DiagBusy -eq $Key) { ' · nouvelle analyse…' } elseif ($script:DiagThemeQueue -contains $Key) { ' · nouvelle analyse en attente' }) }
     Add-DiagContent $box (New-SectionHeader $num $label $t.Glyph)
     $tools = New-Object Windows.Controls.WrapPanel
     $tools.Margin = New-Object Windows.Thickness 0, 0, 0, 4
@@ -391,12 +393,11 @@ function Update-DiagSection([string]$Key, [switch]$Keep) {
         $b = New-IconButton 'E945' "Tout corriger dans ce thème · $($bulk.Count)" 'XGhost' 's'
         $b.ToolTip = "Corrections des points à voir de « $($t.Label) », cochées en une fois puis lancées dans la file"
         $b.Tag = $Key
-        $b.IsEnabled = -not $script:DiagBusy
         $b.Add_Click({ param($s) Invoke-DiagFixAll $s.Tag })
         [void]$tools.Children.Insert(0, $b)
     }
     Add-DiagContent $box $tools
-    if ($script:DiagBusy -eq $Key) {
+    if ($script:DiagBusy -eq $Key -and -not $res) {
         $wait = New-Object Windows.Controls.TextBlock
         $wait.Text = "Analyse en cours : $($t.Hint.ToLower())…"
         $wait.FontFamily = 'Consolas'; $wait.FontSize = 11; $wait.Foreground = Get-Brush '#7A7A84'; $wait.TextWrapping = 'Wrap'; $wait.Margin = New-Object Windows.Thickness 2, 4, 0, 10
@@ -405,7 +406,10 @@ function Update-DiagSection([string]$Key, [switch]$Keep) {
         return
     }
     # Un même logiciel signalé plusieurs fois : une seule carte, chaque correction une fois.
-    foreach ($g in (Get-DiagRowGroups $res.Rows)) {
+    # Filtre « Masquer les points OK » (bloc À traiter) : seuls les points en défaut restent.
+    $rows = @(if ($script:DiagHideOk) { $res.Rows | Where-Object { $_.State -ne 'ok' } } else { $res.Rows })
+    if (-not $rows.Count) { return }
+    foreach ($g in (Get-DiagRowGroups $rows)) {
         if ($g.Rows.Count -gt 1) { Add-DiagContent $box (New-CheckGroupRow $g $Key) } else { Add-DiagContent $box (New-CheckRow $g.Rows[0] $Key) }
     }
 }

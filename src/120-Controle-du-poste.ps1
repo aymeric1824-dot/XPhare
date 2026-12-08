@@ -317,7 +317,9 @@ function New-CheckRow($Check, [string]$Theme, [switch]$NoFix) {
   </Grid>
 </Border>
 "@ }
-    $row.FindName('LabelText').Text = $Check.Label
+    # Display : libellé affiché seul (« Thème · point » dans les listes communes) ; Label reste celui du point,
+    # repris par les corrections pour retrouver la ligne après la nouvelle analyse.
+    $row.FindName('LabelText').Text = if ($Check.PSObject.Properties['Display'] -and $Check.Display) { $Check.Display } else { $Check.Label }
     $row.FindName('DetailText').Text = $Check.Detail
     # Corrigé pendant la séance, encore signalé par d'anciennes erreurs : dit clairement, hors score.
     if ($Theme -and (Test-RowFixedThisSession $Check $Theme)) { $row.FindName('DetailText').Text = "$($Check.Detail) · corrigé pendant la séance : ne compte plus dans le score (les anciennes erreurs restent dans le journal de Windows le temps de la période)" }

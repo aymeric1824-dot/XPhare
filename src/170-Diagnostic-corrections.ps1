@@ -122,8 +122,15 @@ $script:DiagLaneFunctions = @{}
 function Get-ArgLeaf([string]$Arg) { if ($Arg) { ($Arg -split '\\')[-1] } else { '' } }
 
 # Familles d'une correction (deux corrections d'une même famille ne tournent jamais ensemble ; « * » : seule).
-function Get-FixGroups([string]$Id) {
-    if ($Id -eq 'AutoRepair' -or $DiagFixes[$Id].Restarts) { return @('*') }   # redémarre le poste : seule, en dernier
+function Get-FixGroups([string]$Id, [string]$Theme) {
+    # Réparation automatique : familles de ses étapes (deux réparations système jamais ensemble), seule si une étape
+    # redémarre le poste. Les autres corrections continuent à côté.
+    if ($Id -eq 'AutoRepair') {
+        $steps = @(Get-AutoRepairSteps $Theme)
+        if (@($steps | Where-Object { $DiagFixes[$_].Restarts }).Count) { return @('*') }
+        return @(@('AutoRepair') + @($steps | ForEach-Object { Get-FixGroups $_ }) | Sort-Object -Unique)
+    }
+    if ($DiagFixes[$Id].Restarts) { return @('*') }   # redémarre le poste : seule, en dernier
     $f = $DiagFixes[$Id]
     if (-not $f) { return @() }
     $t = "$Id $($f.Admin) $($f.User)"
@@ -181,7 +188,7 @@ function Add-DiagJob([hashtable]$Job, [switch]$First) {
     $Job.Item = New-DiagFollowItem $Job.Name "$($Job.Seq)"
     if ($Job.Kind -eq 'Fix') {
         $f = $DiagFixes[$Job.Id]
-        $Job.Groups = @(Get-FixGroups $Job.Id)
+        $Job.Groups = @(Get-FixGroups $Job.Id $Job.Theme)
         $Job.Reboot = [bool]($f.AskReboot -or $f.Restarts)
         $Job.Lane = [bool]($f.Admin -and -not $f.User -and $Job.Id -ne 'AutoRepair')
         Set-FixState (Get-FixKey $Job.Id $Job.Theme $Job.Arg $Job.RowLabel) 'queued'

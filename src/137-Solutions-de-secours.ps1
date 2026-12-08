@@ -93,6 +93,13 @@ function Invoke-AutoRepair([string]$Theme, [string]$Label) {
     $outcomes = New-Object System.Collections.ArrayList
     foreach ($s in $steps) {
         $script:LastFixNoChange = $false
+        # Déjà faite sans erreur dans cette séance (pour un autre point) : la refaire ne changerait rien.
+        $done = $script:DiagDone["$s|"]
+        if ($done) {
+            Write-Log ("  Étape « {0} » déjà faite à {1:HH:mm} dans cette séance : sautée" -f $DiagFixes[$s].Label, $done)
+            [void]$outcomes.Add("$($DiagFixes[$s].Label) : déjà faite")
+            continue
+        }
         Invoke-DiagFix $s $Theme -Batch
         # « Rien à faire » (code 10) : ni échec ni réparation, le point n'est pas noté réglé pour autant.
         [void]$outcomes.Add("$($DiagFixes[$s].Label) : $(if ($script:LastFixOutcome -eq 'ok' -and $script:LastFixNoChange) { 'rien à faire' } else { $script:LastFixOutcome })")
@@ -116,7 +123,8 @@ function Invoke-AutoRepair([string]$Theme, [string]$Label) {
     if (-not $canCheck -and @($outcomes | Where-Object { $_ -like '* : ok' }).Count) { Save-RowFix $Theme $Label }
     if ($canCheck) { Invoke-DiagTheme $Theme }
     elseif ($script:View -eq 'Check') { Show-Check }
-    Show-Toast "Réparation automatique terminée ($($outcomes.Count) étape(s)) : voir le journal" 'info'
+    if (-not @($outcomes | Where-Object { $_ -notlike '* : déjà faite' }).Count) { Show-Toast "« $Label » : étapes de la réparation automatique déjà faites dans cette séance, sans effet sur ce point : à traiter à la main" 'warn' }
+    else { Show-Toast "Réparation automatique terminée ($($outcomes.Count) étape(s)) : voir le journal" 'info' }
     $script:LastFixOutcome = if (@($outcomes | Where-Object { $_ -like '* : ok' }).Count) { 'ok' } elseif (@($outcomes | Where-Object { $_ -like '* : échec' }).Count) { 'échec' } elseif (@($outcomes | Where-Object { $_ -like '* : rien à faire' }).Count) { 'ok' } else { 'annulée' }
 }
 

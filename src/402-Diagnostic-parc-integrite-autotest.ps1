@@ -173,9 +173,40 @@ function Invoke-RefreshShortcut {
 # --- Test automatique de l'interface (-Test) : chaque vue et les fonctions du diagnostic, fenêtre hors de l'écran, sans
 # rien corriger. Résultat dans C:\Temp\XPhare\Logs\AutoTest_*.txt et code de sortie (0 = tout est passé).
 # Image de la fenêtre rendue par WPF (fonctionne fenêtre hors de l'écran) : contrôle visuel du test automatique.
+# Images pour la documentation (XPHARE_ANONYME=1) : nom du poste, compte, adresses IP et dossiers du technicien
+# remplacés à l'écran par des valeurs fictives avant l'image. Rien n'est changé sur le poste.
+function Get-AnonymousReplacements {
+    $map = [ordered]@{}
+    $map[[regex]::Escape($RootPath)] = 'E:\Utilitaires'
+    if ($env:USERPROFILE) { $map[[regex]::Escape($env:USERPROFILE)] = 'C:\Users\jdupont' }
+    $map['\b' + [regex]::Escape($env:COMPUTERNAME) + '\b'] = 'PC-COMPTA-01'
+    if ($env:USERDOMAIN -and $env:USERDOMAIN -ne $env:COMPUTERNAME) { $map['\b' + [regex]::Escape($env:USERDOMAIN) + '\b'] = 'CABINET' }
+    $map['\b' + [regex]::Escape($env:USERNAME) + '\b'] = 'jdupont'
+    $map['\b(?!127\.)(?:\d{1,3}\.){3}\d{1,3}\b'] = '192.168.1.25'
+    $map['\b(?:[0-9A-F]{2}[:-]){5}[0-9A-F]{2}\b'] = '00-11-22-33-44-55'
+    $map
+}
+function ConvertTo-AnonymousText([string]$Text, $Map) {
+    foreach ($k in $Map.Keys) { $Text = [regex]::Replace($Text, $k, $Map[$k], 'IgnoreCase') }
+    $Text
+}
+function Hide-PersonalText($Node, $Map) {
+    if ($Node -is [Windows.Documents.Run]) { $Node.Text = ConvertTo-AnonymousText $Node.Text $Map; return }
+    if ($Node -is [Windows.Documents.Span] -or $Node -is [Windows.Documents.Paragraph]) { foreach ($i in @($Node.Inlines)) { Hide-PersonalText $i $Map }; return }
+    if ($Node -is [Windows.Controls.TextBlock]) {
+        if ($Node.Inlines.Count) { foreach ($i in @($Node.Inlines)) { Hide-PersonalText $i $Map } } else { $Node.Text = ConvertTo-AnonymousText $Node.Text $Map }
+    }
+    elseif ($Node -is [Windows.Controls.TextBox]) { $Node.Text = ConvertTo-AnonymousText $Node.Text $Map }
+    elseif ($Node -is [Windows.Controls.RichTextBox]) { foreach ($b in @($Node.Document.Blocks)) { Hide-PersonalText $b $Map } }
+    if ($Node -is [Windows.Media.Visual]) {
+        for ($i = 0; $i -lt [Windows.Media.VisualTreeHelper]::GetChildrenCount($Node); $i++) { Hide-PersonalText ([Windows.Media.VisualTreeHelper]::GetChild($Node, $i)) $Map }
+    }
+}
+
 function Save-WindowImage([string]$Path) {
     # Animations d'apparition terminées avant l'image (sinon les cartes sont encore transparentes).
     Wait-Ui -State @{ Until = (Get-Date).AddMilliseconds(1800) } -Until { param($s) (Get-Date) -gt $s.Until }
+    if ($env:XPHARE_ANONYME -eq '1') { Hide-PersonalText $Window (Get-AnonymousReplacements); $Window.UpdateLayout() }
     # Fenêtre entière : son contenu a une mise à l'échelle (taille de l'interface) qui le rognerait.
     $c = $Window
     $c.UpdateLayout()

@@ -1,8 +1,8 @@
 {
-    "version":  "2026.12.08.3",
+    "version":  "2026.12.08.4",
     "fichier":  "XPhare.ps1",
-    "sha256":  "F618C78ED89D08E88F644CACB5EBF668CDDDC2687F4231F755F342CC706B7573",
+    "sha256":  "1CC53690D8F9A4E6A1E8323A32B2473FEA1416D61DB955F5B825FF3B267C1466",
     "date":  "2026-12-08",
     "signe":  false,
-    "notes":  "Analyse des coupures Bureau à distance intégrée à l\u0027outil (boutons des vues Poste et Serveur) : plus de fichier XPhare_AnalyseRDS.ps1 séparé."
+    "notes":  "Diagnostic plus fluide : les analyses demandées pendant une autre partent en file au lieu d\u0027être refusées, les boutons ne se grisent plus et la page ne se redessine plus à chaque clic ; la réparation automatique ne bloque plus les autres corrections et saute les étapes déjà faites. Nouveau bloc « À traiter » en tête (corrigeables en un clic, puis à faire à la main) et filtre « Masquer les points OK ». Thèmes serveur proposés seulement sur un vrai serveur."
 }

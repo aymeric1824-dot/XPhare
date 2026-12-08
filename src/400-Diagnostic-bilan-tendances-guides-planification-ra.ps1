@@ -38,7 +38,7 @@ function Update-DiagScore {
     $box = $script:DiagBoxes['::score']
     if (-not $box) { return }
     $box.Children.Clear()
-    if (-not $script:DiagResults.Count -or $script:DiagBusy) { return }
+    if (-not $script:DiagResults.Count) { return }
     $p = Measure-DiagProgress $script:DiagFirst $script:DiagResults
     $color = if ($p.Now -ge 85) { '#3FB950' } elseif ($p.Now -ge 60) { '#E3A008' } else { '#FF6A60' }
     $delta = $p.Now - $p.First

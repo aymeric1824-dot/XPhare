@@ -481,7 +481,10 @@ $DiagThemes = [ordered]@{
 # Serveur ($IsServer) : thèmes du poste client masqués, thèmes du serveur affichés (l'inverse sur un poste) ; réglages
 # Windows du poste client retirés de « Configuration Windows » ; toute correction avec question la garde, même dans
 # « Tout corriger », une réparation automatique ou les corrections sûres (aucune correction risquée sans question).
-foreach ($k in @($DiagThemes.Keys)) { if (($IsServer -and $DiagThemes[$k].Client) -or (-not $IsServer -and $DiagThemes[$k].Server)) { $DiagThemes.Remove($k) } }
+# Thèmes choisis d'après le Windows réellement installé ($IsServerDetected), pas d'après l'interface choisie à la main :
+# sur un PC passé en interface serveur, les thèmes du serveur (sauvegarde Windows Server, Active Directory…) ne
+# remonteraient que de fausses erreurs.
+foreach ($k in @($DiagThemes.Keys)) { if (($IsServerDetected -and $DiagThemes[$k].Client) -or (-not $IsServerDetected -and $DiagThemes[$k].Server)) { $DiagThemes.Remove($k) } }
 if ($IsServer) {
     $clientGroups = 'Icônes du bureau', 'Barre des tâches', 'Menu Démarrer', 'Publicités Windows', 'Applications par défaut', 'Navigateurs', 'Google Chrome', 'Microsoft Edge', 'Confidentialité'
     foreach ($k in @($SystemActions.Keys)) { if ($SystemActions[$k].Group -in $clientGroups -or $k -in 'LocalUser', 'FastBoot', 'Bloat', 'OemUpdate', 'DataBackup', 'Rdp') { $SystemActions.Remove($k) } }

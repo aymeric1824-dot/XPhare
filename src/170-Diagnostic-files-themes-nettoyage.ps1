@@ -102,8 +102,28 @@ function Request-NextDiagFix([string]$Id, [string]$Theme, [string]$Arg, [string]
     Add-DiagJob @{ Kind = 'Fix'; Id = $next; Theme = $Theme; Arg = $Arg; RowLabel = $RowLabel; Name = $name; Confirmed = $true; Chain = $true } -First
 }
 
+# Analyse demandée pendant une autre (ou pendant une photo, un audit…) : mise en file et lancée dès que possible,
+# au lieu d'être refusée ; les boutons restent actifs, rien ne se grise ni ne se redessine pour autant.
+$script:DiagThemeQueue = New-Object System.Collections.ArrayList
+$DiagThemeTimer = New-Object Windows.Threading.DispatcherTimer
+$DiagThemeTimer.Interval = [TimeSpan]::FromMilliseconds(300)
+$DiagThemeTimer.Add_Tick({
+    if (-not $script:DiagThemeQueue.Count) { $DiagThemeTimer.Stop(); return }
+    if ($script:DiagBusy -or $script:Running -or $script:RunStarting) { return }
+    $k = $script:DiagThemeQueue[0]; $script:DiagThemeQueue.RemoveAt(0)
+    try { Invoke-DiagTheme $k } catch { Write-Log "Analyse en attente « $k » : $($_.Exception.Message)" 'ERROR' }
+})
+function Add-DiagThemeRequest([string]$Key) {
+    if ($script:DiagBusy -eq $Key -or $script:DiagThemeQueue -contains $Key) { return }
+    [void]$script:DiagThemeQueue.Add($Key)
+    $DiagThemeTimer.Start()
+    Update-DiagView ''
+}
+
 function Invoke-DiagTheme([string]$Key) {
-    if ($script:DiagBusy -or (Test-RunBusy)) { return }
+    if (Test-RunBusy) { return }
+    if ($script:DiagBusy) { Add-DiagThemeRequest $Key; return }
+    $script:DiagThemeQueue.Remove($Key)
     $t = $DiagThemes[$Key]
     if ($t.Confirm -and (Show-XMessage "$($t.Confirm)`n`nContinuer ?" "XPhare · $($t.Label)" 'YesNo' 'Question') -ne 'Yes') { return }
     $script:DiagBusy = $Key
@@ -112,7 +132,7 @@ function Invoke-DiagTheme([string]$Key) {
         # Contrôles du catalogue rattachés à ce thème : évalués à la suite des analyses du thème.
         $checks = Get-ThemeCatalogChecks $Key
         $code = if ($Key -ne 'Catalog' -and $checks.Count) { "$($t.Fn); Get-DiagCatalog" } else { $t.Fn }
-        $rows = @(Invoke-InBackground -Functions (@($t.Fn, 'Get-MainIPv4') + $DiagHelpers + @($t.Needs | Where-Object { $_ }) | Sort-Object -Unique) -Variables @{ IsAdmin = $IsAdmin; IsServer = $IsServer; NetServices = $NetServices; RootPath = $RootPath; KeyScanEnabled = $KeyScanEnabled; CatalogChecks = $checks } -Script ([scriptblock]::Create($code)) | ForEach-Object { $_ })
+        $rows = @(Invoke-InBackground -Functions (@($t.Fn, 'Get-MainIPv4') + $DiagHelpers + @($t.Needs | Where-Object { $_ }) | Sort-Object -Unique) -Variables @{ IsAdmin = $IsAdmin; IsServer = $IsServerDetected; NetServices = $NetServices; RootPath = $RootPath; KeyScanEnabled = $KeyScanEnabled; CatalogChecks = $checks } -Script ([scriptblock]::Create($code)) | ForEach-Object { $_ })
         Save-DiagHistory $Key $rows
         # Avant / après : état différent de l'analyse précédente de cette session, sinon de la visite précédente.
         $names = @{ ok = 'OK'; warn = 'à vérifier'; err = 'erreur' }
@@ -225,7 +245,7 @@ $($body -join "`r`n")
 }
 
 function Invoke-DiagSymptom([int]$Index) {
-    if ($script:DiagBusy -or (Test-RunBusy)) { return }
+    if (Test-RunBusy) { return }
     $s = $DiagSymptoms[$Index]
     $script:DiagSymptom = $s
     Write-Log "Diagnostic par symptôme : $($s.Label)"
