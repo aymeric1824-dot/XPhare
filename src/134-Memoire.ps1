@@ -104,7 +104,9 @@ function Invoke-LightTweaks {
         $v = (Get-ItemProperty -LiteralPath "$hive\$($t.Path)" -Name $t.Name -ErrorAction SilentlyContinue).($t.Name)
         [pscustomobject]@{ Path = $t.Path; Name = $t.Name; Kind = $t.Kind; Exists = $null -ne $v; Value = $v }
     })
-    [IO.File]::WriteAllText($LightTweaksFile, (@{ Date = (Get-Date).ToString('dd/MM/yyyy à HH:mm'); Values = $values } | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding $true))
+    # Valeurs d'avant enregistrées d'abord : sans elles, rien n'est changé (le retour en arrière serait impossible).
+    try { [IO.File]::WriteAllText($LightTweaksFile, (@{ Date = (Get-Date).ToString('dd/MM/yyyy à HH:mm'); Values = $values } | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding $true)) }
+    catch { throw "réglages d'avant non enregistrés ($LightTweaksFile : $($_.Exception.Message)) : rien n'est changé" }
     foreach ($t in $LightTweaks) { Set-UserValue "$hive\$($t.Path)" $t.Name $t.Value $t.Kind }
     Write-Log "  Réglages légers appliqués ($hive) ; valeurs d'avant dans $LightTweaksFile"
     'animations, transparence et applications en arrière-plan coupées · effet complet à la prochaine ouverture de session (relancer pour annuler)'

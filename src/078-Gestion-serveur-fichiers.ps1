@@ -17,7 +17,10 @@ function Format-IdleTime([int]$Minutes) {
 }
 
 function Get-ManageSessionsSections($Info) {
-    $denied = if (@($Info.Errors).Count) { "Lecture incomplète : $((@($Info.Errors) | ForEach-Object { "$_".Trim().TrimEnd('.') }) -join ' ; ')" }
+    # Erreur de lecture rattachée à sa propre liste : une liste illisible n'affiche pas « aucun… ».
+    $noteOf = { param($prefix) $e = @(@($Info.Errors) | Where-Object { "$_" -like "$prefix*" }); if ($e.Count) { "Lecture incomplète : $(($e | ForEach-Object { "$_".Trim().TrimEnd('.') }) -join ' ; ')" } }
+    $denied = & $noteOf 'connexions aux partages'
+    $filesDenied = & $noteOf 'fichiers ouverts'
     $rds = foreach ($s in @($Info.Rds)) {
         $mine = $s.Id -eq $Info.Me
         $d = @{ User = $s.User; Id = $s.Id }
@@ -60,7 +63,7 @@ function Get-ManageSessionsSections($Info) {
     @(
         @{ Header = 'SESSIONS SUR LE SERVEUR (BUREAU À DISTANCE ET CONSOLE)'; Rows = @($rds); Empty = 'Aucune session ouverte.'; Actions = @($all) }
         @{ Header = 'CONNEXIONS AUX PARTAGES'; Note = $denied; Rows = @($smb); Empty = 'Aucun poste connecté aux partages.' }
-        @{ Header = 'FICHIERS OUVERTS SUR LES PARTAGES'; Rows = @($files); Empty = 'Aucun fichier ouvert.' }
+        @{ Header = 'FICHIERS OUVERTS SUR LES PARTAGES'; Note = $filesDenied; Rows = @($files); Empty = 'Aucun fichier ouvert.' }
     )
 }
 

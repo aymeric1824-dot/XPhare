@@ -303,7 +303,17 @@ function Start-Resume {
     }
     if (-not (Test-TrustedFile $ResumeFile)) { Write-Log "Reprise ignorée : fichier $ResumeFile créé par un autre compte." 'WARN'; return }
     $s = try { Get-Content -LiteralPath $ResumeFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $null }
-    if (-not $s -or ((Get-Date) - [datetime]$s.Created).TotalDays -gt 7) { Clear-ResumeState -Answers; return }
+    $created = [datetime]::MinValue
+    if (-not $s -or -not [datetime]::TryParse("$($s.Created)", [Globalization.CultureInfo]::InvariantCulture, 'RoundtripKind', [ref]$created)) {
+        # Fichier abîmé (coupure pendant l'écriture…) : dit au technicien, et gardé à côté pour comprendre.
+        $kept = "$ResumeFile.abime"
+        try { Copy-Item -LiteralPath $ResumeFile -Destination $kept -Force -ErrorAction Stop } catch { $kept = '' }
+        Clear-ResumeState -Answers
+        Write-Log "Reprise après redémarrage impossible : fichier de reprise illisible$(if ($kept) { " (copie : $kept)" }). Relancer à la main ce qui restait du panier." 'ERROR'
+        [void](Show-XMessage "La reprise après redémarrage n'a pas pu être lue (fichier abîmé).`n`nRelancer à la main ce qui restait du panier : ce qui a déjà été fait est dans l'historique." 'XPhare · Reprise' 'OK' 'Warning')
+        return
+    }
+    if (((Get-Date) - $created).TotalDays -gt 7) { Clear-ResumeState -Answers; Write-Log "Reprise du $('{0:dd/MM à HH:mm}' -f $created) abandonnée : plus de 7 jours." 'WARN'; return }
     # Panier toujours en cours dans une autre fenêtre de l'outil (lancée avant ce panier) : rien à reprendre.
     if ($s.Running -and $s.Pid -and $s.Pid -ne $PID) {
         $p = Get-Process -Id $s.Pid -ErrorAction SilentlyContinue
@@ -343,8 +353,14 @@ function Start-Resume {
     $text += "`n`nOui : reprendre maintenant`nNon : plus tard (redemandé au prochain lancement)`nAnnuler : abandonner la reprise"
     # Reprise sans surveillance : « Oui » automatique au bout de 30 s, sauf si le technicien touche la fenêtre.
     $answer = Show-XMessage $text 'XPhare · Reprise' 'YesNoCancel' 'Question' -Countdown $(if ($items.Count) { 30 } else { 0 })
-    if ($answer -eq 'No') { return }
-    if ($answer -ne 'Yes') { Clear-ResumeState -Answers; Write-Log 'Reprise après redémarrage abandonnée.'; return }
+    if ($answer -eq 'No') { Write-Log 'Reprise après redémarrage remise à plus tard (redemandée au prochain lancement).'; return }
+    # Annuler, Échap ou fenêtre fermée : abandon seulement après confirmation (sinon gardée pour plus tard).
+    if ($answer -ne 'Yes') {
+        if ((Show-XMessage "Abandonner définitivement la reprise ?`n`nCe qui restait du panier ne sera plus proposé : il faudra le relancer à la main." 'XPhare · Reprise' 'YesNo' 'Warning') -ne 'Yes') {
+            Write-Log 'Reprise après redémarrage gardée pour le prochain lancement.'; return
+        }
+        Clear-ResumeState -Answers; Write-Log 'Reprise après redémarrage abandonnée par le technicien.' 'WARN'; return
+    }
     Write-Log "Reprise après redémarrage : $($items.Count) élément(s)."
     if (-not $items.Count) { Clear-ResumeState -Answers; if ($s.Check) { Select-Node $script:CheckNode }; return }
     # Réponses du lancement d'origine réutilisées (ici ou dans la fenêtre administrateur qui recevra le panier).

@@ -1219,7 +1219,8 @@ if ($MyInvocation.InvocationName -ne '.') {
         $snap = Get-ClientSnapshot
         $analysis = Invoke-RdpClientAnalysis $cd.Events $Jours $snap $chg
         Write-RdsSummary $analysis
-        $report = Export-RdpClientReport $analysis $RdsReportDir $cd.Missing
+        # Rapport non écrit (dossier plein ou protégé) : le résumé ci-dessus reste lisible, l'erreur est dite clairement.
+        $report = try { Export-RdpClientReport $analysis $RdsReportDir $cd.Missing } catch { Write-Host "  Rapport non écrit dans $RdsReportDir : $($_.Exception.Message)" -ForegroundColor Red; return }
         Write-Host ''
         Write-Host "  Rapport : $report" -ForegroundColor Green
         if (-not $SansOuvrir) { try { Start-Process $report } catch {} }
@@ -1263,7 +1264,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     $ad = Get-AdTsLimits (ConvertTo-UserKey $Utilisateur)
     $analysis = Invoke-RdsAnalysis $data $Utilisateur $Jours $collections $ad $chg
     Write-RdsSummary $analysis
-    $report = Export-RdsReport $analysis $RdsReportDir
+    $report = try { Export-RdsReport $analysis $RdsReportDir } catch { Write-Host "  Rapport non écrit dans $RdsReportDir : $($_.Exception.Message)" -ForegroundColor Red; return }
     Write-Host ''
     Write-Host "  Rapport : $report" -ForegroundColor Green
     if (-not $SansOuvrir) { try { Start-Process $report } catch {} }

@@ -365,6 +365,11 @@ function Invoke-SelfTest {
         }
         finally { $k.Dispose(); $other.Dispose() }
     }
+    & $step 'Gérer · Sessions : lecture refusée signalée dans sa propre liste' {
+        $sec = @(Get-ManageSessionsSections @{ Rds = @(); Smb = @(); Files = @(); Errors = @('fichiers ouverts : Accès refusé.'); Me = 0 })
+        if ($sec[1].Note) { throw 'note des fichiers rattachée aux connexions' }
+        if ("$($sec[2].Note)" -notmatch 'Accès refusé') { throw 'liste des fichiers ouverts sans sa note' }
+    }
     & $step 'Guides' { if ($DiagGuides.Count -lt 4) { throw "$($DiagGuides.Count) guide(s)" } }
     & $step 'Rapport de diagnostic' { $f = Export-DiagReport; if (-not $f -or -not (Test-Path -LiteralPath $f)) { throw 'fichier non créé' }; Move-Item -LiteralPath $f -Destination (Join-Path $LogDir "AutoTest_$($Stamp)_rapport.html") -Force }
     & $step 'Export JSON puis parc' {

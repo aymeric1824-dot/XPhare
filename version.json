@@ -1,8 +1,8 @@
 {
-    "version":  "2026.12.09",
+    "version":  "2026.12.09.2",
     "fichier":  "XPhare.ps1",
-    "sha256":  "F0B98440B7B109E3E2D3281A41B0505930A763F82CBDBBEE5D3CEFED17092E96",
+    "sha256":  "B8B49232AAFFD692F0A478F5D99730FD2C79A4E5196DDE9E27B69B4EBD115BFA",
     "date":  "2026-12-09",
     "signe":  false,
-    "notes":  "Mises à jour : vérifiées en mémoire puis écrites telles quelles, plus de retour à une version plus ancienne, copie refusée du dossier commun jamais lancée ; signature de l\u0027éditeur prête (obligatoire dès la création de la clé)"
+    "notes":  "Corrections : nettoyage de disque qui annonçait un succès sans rien libérer ; reprise abîmée ou fermée par erreur signalée et gardée ; Gérer · Sessions sans faux « aucun fichier ouvert » ; corrections dont le nom contient une virgule ; rapports et sauvegardes dont l\u0027écriture échoue"
 }

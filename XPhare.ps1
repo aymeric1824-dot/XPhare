@@ -46,7 +46,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 #region Version publiée
 # Numéro de la version publiée sur GitHub (aaaa.mm.jj, puis .2, .3… pour une deuxième version le même jour).
 # Changé seulement par Publier.ps1, jamais à la main : il est comparé à celui du manifeste en ligne.
-$ReleaseVersion = '2026.12.09'
+$ReleaseVersion = '2026.12.09.2'
 # Manifeste de la dernière version publiée (numéro, fichier, empreinte SHA-256), écrit par Publier.ps1.
 # Le catalogue peut en donner un autre (Réglage;MiseAJour;https://…) ou couper la vérification (Réglage;MiseAJour;Non).
 $UpdateManifestUrl = 'https://raw.githubusercontent.com/aymeric1824-dot/XPhare/main/version.json'
@@ -2905,7 +2905,8 @@ if ($MyInvocation.InvocationName -ne '.') {
         $snap = Get-ClientSnapshot
         $analysis = Invoke-RdpClientAnalysis $cd.Events $Jours $snap $chg
         Write-RdsSummary $analysis
-        $report = Export-RdpClientReport $analysis $RdsReportDir $cd.Missing
+        # Rapport non écrit (dossier plein ou protégé) : le résumé ci-dessus reste lisible, l'erreur est dite clairement.
+        $report = try { Export-RdpClientReport $analysis $RdsReportDir $cd.Missing } catch { Write-Host "  Rapport non écrit dans $RdsReportDir : $($_.Exception.Message)" -ForegroundColor Red; return }
         Write-Host ''
         Write-Host "  Rapport : $report" -ForegroundColor Green
         if (-not $SansOuvrir) { try { Start-Process $report } catch {} }
@@ -2949,7 +2950,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     $ad = Get-AdTsLimits (ConvertTo-UserKey $Utilisateur)
     $analysis = Invoke-RdsAnalysis $data $Utilisateur $Jours $collections $ad $chg
     Write-RdsSummary $analysis
-    $report = Export-RdsReport $analysis $RdsReportDir
+    $report = try { Export-RdsReport $analysis $RdsReportDir } catch { Write-Host "  Rapport non écrit dans $RdsReportDir : $($_.Exception.Message)" -ForegroundColor Red; return }
     Write-Host ''
     Write-Host "  Rapport : $report" -ForegroundColor Green
     if (-not $SansOuvrir) { try { Start-Process $report } catch {} }
@@ -5209,7 +5210,10 @@ function Format-IdleTime([int]$Minutes) {
 }
 
 function Get-ManageSessionsSections($Info) {
-    $denied = if (@($Info.Errors).Count) { "Lecture incomplète : $((@($Info.Errors) | ForEach-Object { "$_".Trim().TrimEnd('.') }) -join ' ; ')" }
+    # Erreur de lecture rattachée à sa propre liste : une liste illisible n'affiche pas « aucun… ».
+    $noteOf = { param($prefix) $e = @(@($Info.Errors) | Where-Object { "$_" -like "$prefix*" }); if ($e.Count) { "Lecture incomplète : $(($e | ForEach-Object { "$_".Trim().TrimEnd('.') }) -join ' ; ')" } }
+    $denied = & $noteOf 'connexions aux partages'
+    $filesDenied = & $noteOf 'fichiers ouverts'
     $rds = foreach ($s in @($Info.Rds)) {
         $mine = $s.Id -eq $Info.Me
         $d = @{ User = $s.User; Id = $s.Id }
@@ -5252,7 +5256,7 @@ function Get-ManageSessionsSections($Info) {
     @(
         @{ Header = 'SESSIONS SUR LE SERVEUR (BUREAU À DISTANCE ET CONSOLE)'; Rows = @($rds); Empty = 'Aucune session ouverte.'; Actions = @($all) }
         @{ Header = 'CONNEXIONS AUX PARTAGES'; Note = $denied; Rows = @($smb); Empty = 'Aucun poste connecté aux partages.' }
-        @{ Header = 'FICHIERS OUVERTS SUR LES PARTAGES'; Rows = @($files); Empty = 'Aucun fichier ouvert.' }
+        @{ Header = 'FICHIERS OUVERTS SUR LES PARTAGES'; Note = $filesDenied; Rows = @($files); Empty = 'Aucun fichier ouvert.' }
     )
 }
 
@@ -10999,7 +11003,9 @@ function Invoke-LightTweaks {
         $v = (Get-ItemProperty -LiteralPath "$hive\$($t.Path)" -Name $t.Name -ErrorAction SilentlyContinue).($t.Name)
         [pscustomobject]@{ Path = $t.Path; Name = $t.Name; Kind = $t.Kind; Exists = $null -ne $v; Value = $v }
     })
-    [IO.File]::WriteAllText($LightTweaksFile, (@{ Date = (Get-Date).ToString('dd/MM/yyyy à HH:mm'); Values = $values } | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding $true))
+    # Valeurs d'avant enregistrées d'abord : sans elles, rien n'est changé (le retour en arrière serait impossible).
+    try { [IO.File]::WriteAllText($LightTweaksFile, (@{ Date = (Get-Date).ToString('dd/MM/yyyy à HH:mm'); Values = $values } | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding $true)) }
+    catch { throw "réglages d'avant non enregistrés ($LightTweaksFile : $($_.Exception.Message)) : rien n'est changé" }
     foreach ($t in $LightTweaks) { Set-UserValue "$hive\$($t.Path)" $t.Name $t.Value $t.Kind }
     Write-Log "  Réglages légers appliqués ($hive) ; valeurs d'avant dans $LightTweaksFile"
     'animations, transparence et applications en arrière-plan coupées · effet complet à la prochaine ouverture de session (relancer pour annuler)'
@@ -13092,11 +13098,13 @@ function Invoke-RemoteDiag {
         [void](Show-XMessage "Analyse de $pc impossible :`n`n$why" 'XPhare · Analyser un autre poste' 'OK' 'Warning')
         return
     }
-    $file = Export-RemoteDiagReport $pc $out
+    # Rapport non écrit (dossier plein ou protégé) : l'analyse n'est pas perdue, ses résultats restent dans le journal.
+    $file = try { Export-RemoteDiagReport $pc $out } catch { Write-Log "  Rapport de $pc non écrit : $($_.Exception.Message)" 'ERROR'; '(non écrit, voir le journal)' }
     $bad = @($out | ForEach-Object { $_.Rows } | Where-Object { $_.State -ne 'ok' })
     Write-Log "  Diagnostic à distance de $pc : $(@($out | ForEach-Object { $_.Rows }).Count) point(s), $($bad.Count) à voir · rapport : $file"
     foreach ($b in $bad) { Write-Log "    $($b.Label) : $($b.Detail)" 'WARN' }
-    if ((Show-XMessage ("Analyse de $pc terminée : $($bad.Count) point(s) à voir.`n`nRapport : $file`n`nL'ouvrir maintenant ?") 'XPhare · Analyser un autre poste' 'YesNo' 'Question') -eq 'Yes' -and -not $script:TroubleQuiet) { Start-Process $file }
+    if (-not (Test-Path -LiteralPath $file)) { [void](Show-XMessage "Analyse de $pc terminée : $($bad.Count) point(s) à voir.`n`nLe rapport n'a pas pu être écrit : les résultats sont dans le journal." 'XPhare · Analyser un autre poste' 'OK' 'Warning') }
+    elseif ((Show-XMessage ("Analyse de $pc terminée : $($bad.Count) point(s) à voir.`n`nRapport : $file`n`nL'ouvrir maintenant ?") 'XPhare · Analyser un autre poste' 'YesNo' 'Question') -eq 'Yes' -and -not $script:TroubleQuiet) { Start-Process $file }
     # Corrections possibles sur l'autre poste : celles qui se lancent sans l'utilisateur (compte système ou administrateur).
     $fixable = @(foreach ($r in $out) { foreach ($row in $r.Rows) { if ($row.State -ne 'ok' -and $row.Fix -and (Test-SchedulableFix $row.Fix)) { [pscustomobject]@{ Fix = $row.Fix; Theme = $r.Key; Label = $row.Label } } } })
     if ($fixable.Count -and -not $AuditMode) { Invoke-RemoteFixes $pc $fixable }
@@ -13153,10 +13161,11 @@ function Invoke-DiagSafeFixesNow($todo) {
         $protResult = Get-ResultFile 'Protection'
         $prot = @($admin | ForEach-Object { $p = Get-FixProtection $_.Fix; if ($p) { New-ProtectionScript $_.Fix $DiagFixes[$_.Fix].Label $_.Theme $p $protResult } })
         $body = (($prot + @("`$failed = @()")) -join "`r`n") + "`r`n" + (($admin | ForEach-Object { "try { $(ConvertTo-InlineFix $DiagFixes[$_.Fix].Admin) } catch { `$failed += $(ConvertTo-PsLiteral $DiagFixes[$_.Fix].Label) }" }) -join "`r`n") +
-                "`r`nif (`$failed.Count) { throw (`$failed -join ', ') }"
+                "`r`nif (`$failed.Count) { throw (`$failed -join ' ¦ ') }"
         if ((Invoke-Elevated $body -Plan 'Corrections administrateur') -ne 0) {
             $labels = @($admin | ForEach-Object { $DiagFixes[$_.Fix].Label })
-            $adminFailed = @("$script:ElevatedError" -split ', ' | Where-Object { $labels -contains $_ })
+            # Séparateur « ¦ » : un libellé de correction peut contenir une virgule.
+            $adminFailed = @("$script:ElevatedError" -split ' ¦ ' | ForEach-Object { $_.Trim() } | Where-Object { $labels -contains $_ })
             # Échec avant les corrections (relevé, lancement) : aucune n'est comptée comme faite.
             if (-not $adminFailed.Count) { $adminFailed = $labels }
         }
@@ -13245,6 +13254,7 @@ function Show-StartupManager {
     '{0} désactivé(s), {1} réactivé(s) · effet à la prochaine ouverture de session' -f $off.Count, $on.Count
 }
 
+$DiskCleanMinGainGB = 0.05   # en dessous : rien n'a vraiment été libéré
 function Invoke-DiskCleanup {
     $items = @(Invoke-InBackground -Functions 'Get-DiskItems', 'Get-FolderSize' -Variables @{} -Script { Get-DiskItems } | Where-Object { $_.Cleanable -and $_.Size -gt 10MB } | Sort-Object Size -Descending)
     if (-not $items.Count) { return 'Rien à nettoyer' }
@@ -13278,7 +13288,12 @@ function Invoke-DiskCleanup {
     $code = if ($IsAdmin) { try { $null = & ([scriptblock]::Create($lines -join "`r`n")); $script:ElevatedError = $null; 0 } catch { $script:ElevatedError = $_.Exception.Message; 1 } } else { Invoke-Elevated ($lines -join "`r`n") }
     $gain = ((Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$env:SystemDrive'").FreeSpace - $before) / 1GB
     if ($code -ne 0) { throw "nettoyage incomplet$(if ($script:ElevatedError) { " : $($script:ElevatedError)" })" }
-    '{0:N1} Go libérés' -f [math]::Max(0, $gain)
+    # Succès annoncé seulement si la place a vraiment été libérée (fichiers en cours d'utilisation : rien ne part).
+    $expected = ($sel | Measure-Object Size -Sum).Sum / 1GB
+    Write-Log ('  Nettoyage : {0:N2} Go libérés sur {1:N2} Go prévus' -f $gain, $expected)
+    if ($gain -lt $DiskCleanMinGainGB) { throw ('rien n''a été libéré ({0:N1} Go prévus) : fichiers en cours d''utilisation (fermer les programmes, ou redémarrer puis relancer)' -f $expected) }
+    if ($gain -lt $expected / 2) { return '{0:N1} Go libérés sur {1:N1} Go prévus (le reste est en cours d''utilisation : redémarrer puis relancer)' -f $gain, $expected }
+    '{0:N1} Go libérés' -f $gain
 }
 
 #region Corrections : tout corriger, tout arrêter, nouvelle analyse groupée, espaces réutilisés, compte rendu de séance
@@ -15206,7 +15221,17 @@ function Start-Resume {
     }
     if (-not (Test-TrustedFile $ResumeFile)) { Write-Log "Reprise ignorée : fichier $ResumeFile créé par un autre compte." 'WARN'; return }
     $s = try { Get-Content -LiteralPath $ResumeFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $null }
-    if (-not $s -or ((Get-Date) - [datetime]$s.Created).TotalDays -gt 7) { Clear-ResumeState -Answers; return }
+    $created = [datetime]::MinValue
+    if (-not $s -or -not [datetime]::TryParse("$($s.Created)", [Globalization.CultureInfo]::InvariantCulture, 'RoundtripKind', [ref]$created)) {
+        # Fichier abîmé (coupure pendant l'écriture…) : dit au technicien, et gardé à côté pour comprendre.
+        $kept = "$ResumeFile.abime"
+        try { Copy-Item -LiteralPath $ResumeFile -Destination $kept -Force -ErrorAction Stop } catch { $kept = '' }
+        Clear-ResumeState -Answers
+        Write-Log "Reprise après redémarrage impossible : fichier de reprise illisible$(if ($kept) { " (copie : $kept)" }). Relancer à la main ce qui restait du panier." 'ERROR'
+        [void](Show-XMessage "La reprise après redémarrage n'a pas pu être lue (fichier abîmé).`n`nRelancer à la main ce qui restait du panier : ce qui a déjà été fait est dans l'historique." 'XPhare · Reprise' 'OK' 'Warning')
+        return
+    }
+    if (((Get-Date) - $created).TotalDays -gt 7) { Clear-ResumeState -Answers; Write-Log "Reprise du $('{0:dd/MM à HH:mm}' -f $created) abandonnée : plus de 7 jours." 'WARN'; return }
     # Panier toujours en cours dans une autre fenêtre de l'outil (lancée avant ce panier) : rien à reprendre.
     if ($s.Running -and $s.Pid -and $s.Pid -ne $PID) {
         $p = Get-Process -Id $s.Pid -ErrorAction SilentlyContinue
@@ -15246,8 +15271,14 @@ function Start-Resume {
     $text += "`n`nOui : reprendre maintenant`nNon : plus tard (redemandé au prochain lancement)`nAnnuler : abandonner la reprise"
     # Reprise sans surveillance : « Oui » automatique au bout de 30 s, sauf si le technicien touche la fenêtre.
     $answer = Show-XMessage $text 'XPhare · Reprise' 'YesNoCancel' 'Question' -Countdown $(if ($items.Count) { 30 } else { 0 })
-    if ($answer -eq 'No') { return }
-    if ($answer -ne 'Yes') { Clear-ResumeState -Answers; Write-Log 'Reprise après redémarrage abandonnée.'; return }
+    if ($answer -eq 'No') { Write-Log 'Reprise après redémarrage remise à plus tard (redemandée au prochain lancement).'; return }
+    # Annuler, Échap ou fenêtre fermée : abandon seulement après confirmation (sinon gardée pour plus tard).
+    if ($answer -ne 'Yes') {
+        if ((Show-XMessage "Abandonner définitivement la reprise ?`n`nCe qui restait du panier ne sera plus proposé : il faudra le relancer à la main." 'XPhare · Reprise' 'YesNo' 'Warning') -ne 'Yes') {
+            Write-Log 'Reprise après redémarrage gardée pour le prochain lancement.'; return
+        }
+        Clear-ResumeState -Answers; Write-Log 'Reprise après redémarrage abandonnée par le technicien.' 'WARN'; return
+    }
     Write-Log "Reprise après redémarrage : $($items.Count) élément(s)."
     if (-not $items.Count) { Clear-ResumeState -Answers; if ($s.Check) { Select-Node $script:CheckNode }; return }
     # Réponses du lancement d'origine réutilisées (ici ou dans la fenêtre administrateur qui recevra le panier).
@@ -19494,6 +19525,11 @@ function Invoke-SelfTest {
             if ((Test-ToolUpdateBytes $cases[0][1] '' '2099.01.01.2' '') -notmatch 'différent') { throw 'mode transitoire : numéro différent accepté' }
         }
         finally { $k.Dispose(); $other.Dispose() }
+    }
+    & $step 'Gérer · Sessions : lecture refusée signalée dans sa propre liste' {
+        $sec = @(Get-ManageSessionsSections @{ Rds = @(); Smb = @(); Files = @(); Errors = @('fichiers ouverts : Accès refusé.'); Me = 0 })
+        if ($sec[1].Note) { throw 'note des fichiers rattachée aux connexions' }
+        if ("$($sec[2].Note)" -notmatch 'Accès refusé') { throw 'liste des fichiers ouverts sans sa note' }
     }
     & $step 'Guides' { if ($DiagGuides.Count -lt 4) { throw "$($DiagGuides.Count) guide(s)" } }
     & $step 'Rapport de diagnostic' { $f = Export-DiagReport; if (-not $f -or -not (Test-Path -LiteralPath $f)) { throw 'fichier non créé' }; Move-Item -LiteralPath $f -Destination (Join-Path $LogDir "AutoTest_$($Stamp)_rapport.html") -Force }
