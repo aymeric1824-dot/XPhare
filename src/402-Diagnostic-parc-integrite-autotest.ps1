@@ -365,6 +365,15 @@ function Invoke-SelfTest {
         }
         finally { $k.Dispose(); $other.Dispose() }
     }
+    & $step 'Sécurité : Wi-Fi sans mot de passe, identifiants winget, session administrateur' {
+        $s = New-DataBackupScript @() @('Wifi') 'C:\Temp\XPhare\essai'
+        if ($s -match 'key=clear') { throw 'mots de passe Wi-Fi exportés en clair' }
+        $xml = "<WLANProfile><name>Bureau</name><MSM><security><sharedKey>`r`n<keyType>passPhrase</keyType><protected>true</protected><keyMaterial>01000000D08C</keyMaterial>`r`n</sharedKey></security></MSM></WLANProfile>"
+        if (($xml -replace '(?s)\s*<sharedKey>.*?</sharedKey>', '') -match 'keyMaterial') { throw 'clé Wi-Fi gardée dans le profil' }
+        foreach ($ok in 'Google.Chrome', 'Mozilla.Firefox.fr', 'Adobe.Acrobat.Reader.64-bit', '7zip.7zip', 'Microsoft365') { if ($ok -cnotmatch $WingetIdPattern) { throw "identifiant winget valide refusé : $ok" } }
+        foreach ($bad in '--source x', 'Chrome', '-Google.Chrome', 'A.B --override x', 'A.B;calc') { if ($bad -cmatch $WingetIdPattern) { throw "identifiant winget accepté : $bad" } }
+        if ($AdminAgentMaxHours -gt 4) { throw "session administrateur : $AdminAgentMaxHours h" }
+    }
     & $step 'Gérer · Sessions : lecture refusée signalée dans sa propre liste' {
         $sec = @(Get-ManageSessionsSections @{ Rds = @(); Smb = @(); Files = @(); Errors = @('fichiers ouverts : Accès refusé.'); Me = 0 })
         if ($sec[1].Note) { throw 'note des fichiers rattachée aux connexions' }

@@ -11,6 +11,7 @@ function Test-CatalogRow($Row, $Fixes) {
     $yesNo = '^(|oui|o|non|n|1|0|vrai|faux|true|false|x|masquer|cacher|ignorer)$'
     $level = '^(|erreur|err|avert\w*|attention|warn\w*|info\w*|masquer|cacher|ignorer)$'
     switch ($type) {
+        'internet' { if ($flag -notmatch '^(masquer|cacher|ignorer)$' -and $name -cnotmatch $WingetIdPattern) { return 'identifiant winget attendu (ex. Editeur.Logiciel)' } }
         'alerte' {
             if ($name -notmatch '^(pr[ée]sent|absent|service)\s*:\s*\S') { return 'alerte attendue : Présent:motif, Absent:motif ou Service:nom' }
             if ($flag -notmatch $level) { return 'Coché attendu : Erreur, Avertissement, Info ou Masquer' }

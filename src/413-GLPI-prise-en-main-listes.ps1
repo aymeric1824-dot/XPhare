@@ -221,6 +221,17 @@ function Start-RemoteSupport {
         if ($cmd.File -match '\.exe$') {
             $sig = Get-AuthenticodeSignature -LiteralPath $cmd.File
             if ($sig.Status -ne 'Valid') { throw "$($cmd.File) n'a pas de signature valide ($($sig.Status)) : non lancé" }
+            # Outil choisi par le catalogue : éditeur montré et accord demandé une fois par séance (un catalogue modifié
+            # ne fait pas lancer un autre programme signé sans que le technicien le voie).
+            if ($script:RemoteToolSetting) {
+                if (-not $script:RemoteToolOk) { $script:RemoteToolOk = @{} }
+                $key = "$($cmd.File)|$($sig.SignerCertificate.Thumbprint)"
+                if (-not $script:RemoteToolOk.ContainsKey($key)) {
+                    $who = $sig.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+                    if ((Show-XMessage "Lancer l'outil de prise en main réglé dans le catalogue ?`n`n$($cmd.File)`nSigné par : $who`n`nNe le lancer que si c'est bien l'outil de votre équipe." 'XPhare · Prise en main' 'YesNo' 'Question') -ne 'Yes') { Write-Log "Prise en main à distance : $($cmd.File) ($who) non lancé par le technicien." 'WARN'; return }
+                    $script:RemoteToolOk[$key] = $true
+                }
+            }
         }
         Start-Process -FilePath $cmd.File -ErrorAction Stop
         Write-Log "Prise en main à distance : $($cmd.Label) lancé ($($cmd.File))"

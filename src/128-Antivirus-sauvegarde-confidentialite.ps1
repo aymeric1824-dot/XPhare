@@ -149,7 +149,7 @@ $DataBackupParts = [ordered]@{
     Browsers = @{ Label = 'Favoris des navigateurs'; Default = $true; Detail = 'Chrome, Edge (tous les profils) et Firefox (navigateur fermé)' }
     Outlook  = @{ Label = 'Outlook'; Default = $true; Detail = 'signatures, modèles et fichiers PST (Outlook fermé)' }
     Lists    = @{ Label = 'Listes pour la réinstallation'; Default = $true; Detail = 'logiciels installés, imprimantes, lecteurs réseau' }
-    Wifi     = @{ Label = 'Réseaux Wi-Fi avec leurs mots de passe'; Default = $false; Detail = 'mots de passe en clair dans la sauvegarde : à garder en lieu sûr' }
+    Wifi     = @{ Label = 'Réseaux Wi-Fi (sans les mots de passe)'; Default = $false; Detail = 'liste et profils des réseaux connus ; mots de passe jamais copiés : à retaper sur le nouveau PC' }
 }
 
 # Copies à faire : Name (dossier dans la sauvegarde), Source, Filter (fichiers), Sub (sous-dossiers).
@@ -259,7 +259,10 @@ function New-DataBackupScript($Plan, [string[]]$Parts, [string]$Target) {
     if ($Parts -contains 'Wifi') {
         $i++
         [void]$lines.Add("Write-Host $(& $lit "$i/$n Réseaux Wi-Fi")")
-        [void]$lines.Add('$w = Join-Path $t ''Wi-Fi''; New-Item -ItemType Directory -Path $w -Force | Out-Null; & netsh.exe wlan export profile key=clear folder="$w" | Out-Null')
+        # Profils exportés sans key=clear, puis clé (chiffrée pour ce poste) retirée : aucun mot de passe sur la sauvegarde.
+        [void]$lines.Add('$w = Join-Path $t ''Wi-Fi''; New-Item -ItemType Directory -Path $w -Force | Out-Null; & netsh.exe wlan export profile folder="$w" | Out-Null')
+        [void]$lines.Add('$names = foreach ($x in @(Get-ChildItem -LiteralPath $w -Filter *.xml -File)) { $c = [IO.File]::ReadAllText($x.FullName); [IO.File]::WriteAllText($x.FullName, ($c -replace ''(?s)\s*<sharedKey>.*?</sharedKey>'', ''''), (New-Object Text.UTF8Encoding $false)); try { ([xml]$c).WLANProfile.name } catch { $x.BaseName } }')
+        [void]$lines.Add('Set-Content -LiteralPath (Join-Path $w ''Reseaux_WiFi.txt'') -Encoding UTF8 -Value (@(''Réseaux Wi-Fi connus de ce poste (sans mot de passe : le retaper sur le nouveau PC ; ou netsh wlan add profile filename="fichier.xml" puis saisir le mot de passe)'', '''') + @($names))')
     }
     [void]$lines.Add('$done = (Get-ChildItem -LiteralPath $t -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum)')
     [void]$lines.Add('Set-Content -LiteralPath (Join-Path $t ''Sauvegarde.txt'') -Encoding UTF8 -Value @("Sauvegarde de $env:COMPUTERNAME du $(Get-Date -Format ''dd/MM/yyyy HH:mm'')", ("{0} fichier(s), {1:N1} Go" -f $done.Count, ($done.Sum / 1GB)), $(if ($fails.Count) { "Incomplet : $($fails -join '', '') (voir Sauvegarde_robocopy.log)" } else { ''Complète'' }))')

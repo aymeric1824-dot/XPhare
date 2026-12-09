@@ -529,6 +529,7 @@ function Import-Catalog {
     }
 }
 
+$WingetIdPattern = '^[A-Za-z0-9][A-Za-z0-9+_-]*(\.[A-Za-z0-9+_-]+)+$|^Microsoft365$'
 function Import-CatalogFile([string]$Path) {
     $lines = @((Read-TextAnyEncoding $Path) -split "`r?`n" | Where-Object { $_.Trim() -and $_ -notmatch '^\s*"?#' })
     $n = 0; $skipped = 0
@@ -556,10 +557,16 @@ function Import-CatalogFile([string]$Path) {
             '^d[ée]sinstaller$' { if ($hide) { $UninstallCatalog.Remove($name) } else { $UninstallCatalog[$name] = $label, $on }; $n++ }
             '^application$'     { if ($hide) { $BloatApps.Remove($name) } else { $BloatApps[$name] = $label, $on }; $n++ }
             # Logiciel Internet : identifiant winget ; le motif de détection connu est gardé, sinon le libellé.
+            # Identifiant de la forme Éditeur.Logiciel seulement (jamais une option winget) ; un logiciel ajouté par le
+            # catalogue est noté au lancement (il sera installé en administrateur depuis le dépôt winget).
             '^internet$' {
-                if ($hide) { $WebApps.Remove($name) }
-                else { $WebApps[$name] = $label, $(if ($WebApps.Contains($name)) { $WebApps[$name][1] } else { '^' + [regex]::Escape($label) }) }
-                $n++
+                if ($hide) { $WebApps.Remove($name); $n++ }
+                elseif ($name -cnotmatch $WingetIdPattern) { [void]$CatalogNotes.Add("Catalogue : logiciel Internet « $name » ignoré (identifiant winget attendu, ex. Editeur.Logiciel)") }
+                else {
+                    if (-not $WebApps.Contains($name)) { [void]$CatalogNotes.Add("Catalogue : logiciel Internet ajouté « $label » (winget $name, installé en administrateur)") }
+                    $WebApps[$name] = $label, $(if ($WebApps.Contains($name)) { $WebApps[$name][1] } else { '^' + [regex]::Escape($label) })
+                    $n++
+                }
             }
             '^r[ée]seau$' { if ($hide) { $NetServices.Remove($name) } else { $NetServices[$name] = $label }; $n++ }
             # Alerte : niveau dans la colonne « Coché » (Erreur par défaut, Avertissement, ou Masquer).

@@ -10,11 +10,11 @@
 # d'environnement) ; chaque script lancé ou refusé est noté (empreinte, taille, étapes, jamais le contenu) dans
 # ProgramData\XPhare-Admin, que seuls les administrateurs peuvent modifier. Elle ne ferme que les processus qu'elle a
 # lancés, et se ferme avec XPhare, sur « Fermer la session administrateur », après 30 minutes sans demande ou au plus
-# tard après 8 heures.
+# tard après 4 heures.
 $AdminAgent = [hashtable]::Synchronized(@{ Pipe = $null; Token = $null; AgentPid = 0; Off = $false; Started = $null; Checked = [datetime]::MinValue })
 $AdminAgentArgs = '^-NoProfile -ExecutionPolicy Bypass -EncodedCommand [A-Za-z0-9+/=]+$'
 $AdminAgentIdleMinutes = 30
-$AdminAgentMaxHours = 8
+$AdminAgentMaxHours = 4
 
 $AdminAgentNative = @'
 [DllImport("kernel32.dll", SetLastError = true)] public static extern bool GetNamedPipeClientProcessId(IntPtr pipe, out uint pid);

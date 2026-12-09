@@ -46,7 +46,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 #region Version publiée
 # Numéro de la version publiée sur GitHub (aaaa.mm.jj, puis .2, .3… pour une deuxième version le même jour).
 # Changé seulement par Publier.ps1, jamais à la main : il est comparé à celui du manifeste en ligne.
-$ReleaseVersion = '2026.12.09.2'
+$ReleaseVersion = '2026.12.09.3'
 # Manifeste de la dernière version publiée (numéro, fichier, empreinte SHA-256), écrit par Publier.ps1.
 # Le catalogue peut en donner un autre (Réglage;MiseAJour;https://…) ou couper la vérification (Réglage;MiseAJour;Non).
 $UpdateManifestUrl = 'https://raw.githubusercontent.com/aymeric1824-dot/XPhare/main/version.json'
@@ -657,6 +657,7 @@ function Import-Catalog {
     }
 }
 
+$WingetIdPattern = '^[A-Za-z0-9][A-Za-z0-9+_-]*(\.[A-Za-z0-9+_-]+)+$|^Microsoft365$'
 function Import-CatalogFile([string]$Path) {
     $lines = @((Read-TextAnyEncoding $Path) -split "`r?`n" | Where-Object { $_.Trim() -and $_ -notmatch '^\s*"?#' })
     $n = 0; $skipped = 0
@@ -684,10 +685,16 @@ function Import-CatalogFile([string]$Path) {
             '^d[ée]sinstaller$' { if ($hide) { $UninstallCatalog.Remove($name) } else { $UninstallCatalog[$name] = $label, $on }; $n++ }
             '^application$'     { if ($hide) { $BloatApps.Remove($name) } else { $BloatApps[$name] = $label, $on }; $n++ }
             # Logiciel Internet : identifiant winget ; le motif de détection connu est gardé, sinon le libellé.
+            # Identifiant de la forme Éditeur.Logiciel seulement (jamais une option winget) ; un logiciel ajouté par le
+            # catalogue est noté au lancement (il sera installé en administrateur depuis le dépôt winget).
             '^internet$' {
-                if ($hide) { $WebApps.Remove($name) }
-                else { $WebApps[$name] = $label, $(if ($WebApps.Contains($name)) { $WebApps[$name][1] } else { '^' + [regex]::Escape($label) }) }
-                $n++
+                if ($hide) { $WebApps.Remove($name); $n++ }
+                elseif ($name -cnotmatch $WingetIdPattern) { [void]$CatalogNotes.Add("Catalogue : logiciel Internet « $name » ignoré (identifiant winget attendu, ex. Editeur.Logiciel)") }
+                else {
+                    if (-not $WebApps.Contains($name)) { [void]$CatalogNotes.Add("Catalogue : logiciel Internet ajouté « $label » (winget $name, installé en administrateur)") }
+                    $WebApps[$name] = $label, $(if ($WebApps.Contains($name)) { $WebApps[$name][1] } else { '^' + [regex]::Escape($label) })
+                    $n++
+                }
             }
             '^r[ée]seau$' { if ($hide) { $NetServices.Remove($name) } else { $NetServices[$name] = $label }; $n++ }
             # Alerte : niveau dans la colonne « Coché » (Erreur par défaut, Avertissement, ou Masquer).
@@ -2995,11 +3002,11 @@ function Start-RdsAnalysis {
 # d'environnement) ; chaque script lancé ou refusé est noté (empreinte, taille, étapes, jamais le contenu) dans
 # ProgramData\XPhare-Admin, que seuls les administrateurs peuvent modifier. Elle ne ferme que les processus qu'elle a
 # lancés, et se ferme avec XPhare, sur « Fermer la session administrateur », après 30 minutes sans demande ou au plus
-# tard après 8 heures.
+# tard après 4 heures.
 $AdminAgent = [hashtable]::Synchronized(@{ Pipe = $null; Token = $null; AgentPid = 0; Off = $false; Started = $null; Checked = [datetime]::MinValue })
 $AdminAgentArgs = '^-NoProfile -ExecutionPolicy Bypass -EncodedCommand [A-Za-z0-9+/=]+$'
 $AdminAgentIdleMinutes = 30
-$AdminAgentMaxHours = 8
+$AdminAgentMaxHours = 4
 
 $AdminAgentNative = @'
 [DllImport("kernel32.dll", SetLastError = true)] public static extern bool GetNamedPipeClientProcessId(IntPtr pipe, out uint pid);
@@ -6846,7 +6853,7 @@ $DataBackupParts = [ordered]@{
     Browsers = @{ Label = 'Favoris des navigateurs'; Default = $true; Detail = 'Chrome, Edge (tous les profils) et Firefox (navigateur fermé)' }
     Outlook  = @{ Label = 'Outlook'; Default = $true; Detail = 'signatures, modèles et fichiers PST (Outlook fermé)' }
     Lists    = @{ Label = 'Listes pour la réinstallation'; Default = $true; Detail = 'logiciels installés, imprimantes, lecteurs réseau' }
-    Wifi     = @{ Label = 'Réseaux Wi-Fi avec leurs mots de passe'; Default = $false; Detail = 'mots de passe en clair dans la sauvegarde : à garder en lieu sûr' }
+    Wifi     = @{ Label = 'Réseaux Wi-Fi (sans les mots de passe)'; Default = $false; Detail = 'liste et profils des réseaux connus ; mots de passe jamais copiés : à retaper sur le nouveau PC' }
 }
 
 # Copies à faire : Name (dossier dans la sauvegarde), Source, Filter (fichiers), Sub (sous-dossiers).
@@ -6956,7 +6963,10 @@ function New-DataBackupScript($Plan, [string[]]$Parts, [string]$Target) {
     if ($Parts -contains 'Wifi') {
         $i++
         [void]$lines.Add("Write-Host $(& $lit "$i/$n Réseaux Wi-Fi")")
-        [void]$lines.Add('$w = Join-Path $t ''Wi-Fi''; New-Item -ItemType Directory -Path $w -Force | Out-Null; & netsh.exe wlan export profile key=clear folder="$w" | Out-Null')
+        # Profils exportés sans key=clear, puis clé (chiffrée pour ce poste) retirée : aucun mot de passe sur la sauvegarde.
+        [void]$lines.Add('$w = Join-Path $t ''Wi-Fi''; New-Item -ItemType Directory -Path $w -Force | Out-Null; & netsh.exe wlan export profile folder="$w" | Out-Null')
+        [void]$lines.Add('$names = foreach ($x in @(Get-ChildItem -LiteralPath $w -Filter *.xml -File)) { $c = [IO.File]::ReadAllText($x.FullName); [IO.File]::WriteAllText($x.FullName, ($c -replace ''(?s)\s*<sharedKey>.*?</sharedKey>'', ''''), (New-Object Text.UTF8Encoding $false)); try { ([xml]$c).WLANProfile.name } catch { $x.BaseName } }')
+        [void]$lines.Add('Set-Content -LiteralPath (Join-Path $w ''Reseaux_WiFi.txt'') -Encoding UTF8 -Value (@(''Réseaux Wi-Fi connus de ce poste (sans mot de passe : le retaper sur le nouveau PC ; ou netsh wlan add profile filename="fichier.xml" puis saisir le mot de passe)'', '''') + @($names))')
     }
     [void]$lines.Add('$done = (Get-ChildItem -LiteralPath $t -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum)')
     [void]$lines.Add('Set-Content -LiteralPath (Join-Path $t ''Sauvegarde.txt'') -Encoding UTF8 -Value @("Sauvegarde de $env:COMPUTERNAME du $(Get-Date -Format ''dd/MM/yyyy HH:mm'')", ("{0} fichier(s), {1:N1} Go" -f $done.Count, ($done.Sum / 1GB)), $(if ($fails.Count) { "Incomplet : $($fails -join '', '') (voir Sauvegarde_robocopy.log)" } else { ''Complète'' }))')
@@ -19526,6 +19536,15 @@ function Invoke-SelfTest {
         }
         finally { $k.Dispose(); $other.Dispose() }
     }
+    & $step 'Sécurité : Wi-Fi sans mot de passe, identifiants winget, session administrateur' {
+        $s = New-DataBackupScript @() @('Wifi') 'C:\Temp\XPhare\essai'
+        if ($s -match 'key=clear') { throw 'mots de passe Wi-Fi exportés en clair' }
+        $xml = "<WLANProfile><name>Bureau</name><MSM><security><sharedKey>`r`n<keyType>passPhrase</keyType><protected>true</protected><keyMaterial>01000000D08C</keyMaterial>`r`n</sharedKey></security></MSM></WLANProfile>"
+        if (($xml -replace '(?s)\s*<sharedKey>.*?</sharedKey>', '') -match 'keyMaterial') { throw 'clé Wi-Fi gardée dans le profil' }
+        foreach ($ok in 'Google.Chrome', 'Mozilla.Firefox.fr', 'Adobe.Acrobat.Reader.64-bit', '7zip.7zip', 'Microsoft365') { if ($ok -cnotmatch $WingetIdPattern) { throw "identifiant winget valide refusé : $ok" } }
+        foreach ($bad in '--source x', 'Chrome', '-Google.Chrome', 'A.B --override x', 'A.B;calc') { if ($bad -cmatch $WingetIdPattern) { throw "identifiant winget accepté : $bad" } }
+        if ($AdminAgentMaxHours -gt 4) { throw "session administrateur : $AdminAgentMaxHours h" }
+    }
     & $step 'Gérer · Sessions : lecture refusée signalée dans sa propre liste' {
         $sec = @(Get-ManageSessionsSections @{ Rds = @(); Smb = @(); Files = @(); Errors = @('fichiers ouverts : Accès refusé.'); Me = 0 })
         if ($sec[1].Note) { throw 'note des fichiers rattachée aux connexions' }
@@ -20784,6 +20803,7 @@ function Test-CatalogRow($Row, $Fixes) {
     $yesNo = '^(|oui|o|non|n|1|0|vrai|faux|true|false|x|masquer|cacher|ignorer)$'
     $level = '^(|erreur|err|avert\w*|attention|warn\w*|info\w*|masquer|cacher|ignorer)$'
     switch ($type) {
+        'internet' { if ($flag -notmatch '^(masquer|cacher|ignorer)$' -and $name -cnotmatch $WingetIdPattern) { return 'identifiant winget attendu (ex. Editeur.Logiciel)' } }
         'alerte' {
             if ($name -notmatch '^(pr[ée]sent|absent|service)\s*:\s*\S') { return 'alerte attendue : Présent:motif, Absent:motif ou Service:nom' }
             if ($flag -notmatch $level) { return 'Coché attendu : Erreur, Avertissement, Info ou Masquer' }
@@ -22324,6 +22344,17 @@ function Start-RemoteSupport {
         if ($cmd.File -match '\.exe$') {
             $sig = Get-AuthenticodeSignature -LiteralPath $cmd.File
             if ($sig.Status -ne 'Valid') { throw "$($cmd.File) n'a pas de signature valide ($($sig.Status)) : non lancé" }
+            # Outil choisi par le catalogue : éditeur montré et accord demandé une fois par séance (un catalogue modifié
+            # ne fait pas lancer un autre programme signé sans que le technicien le voie).
+            if ($script:RemoteToolSetting) {
+                if (-not $script:RemoteToolOk) { $script:RemoteToolOk = @{} }
+                $key = "$($cmd.File)|$($sig.SignerCertificate.Thumbprint)"
+                if (-not $script:RemoteToolOk.ContainsKey($key)) {
+                    $who = $sig.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+                    if ((Show-XMessage "Lancer l'outil de prise en main réglé dans le catalogue ?`n`n$($cmd.File)`nSigné par : $who`n`nNe le lancer que si c'est bien l'outil de votre équipe." 'XPhare · Prise en main' 'YesNo' 'Question') -ne 'Yes') { Write-Log "Prise en main à distance : $($cmd.File) ($who) non lancé par le technicien." 'WARN'; return }
+                    $script:RemoteToolOk[$key] = $true
+                }
+            }
         }
         Start-Process -FilePath $cmd.File -ErrorAction Stop
         Write-Log "Prise en main à distance : $($cmd.Label) lancé ($($cmd.File))"

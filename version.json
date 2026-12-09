@@ -1,8 +1,8 @@
 {
-    "version":  "2026.12.09.2",
+    "version":  "2026.12.09.3",
     "fichier":  "XPhare.ps1",
-    "sha256":  "B8B49232AAFFD692F0A478F5D99730FD2C79A4E5196DDE9E27B69B4EBD115BFA",
+    "sha256":  "83E2B2211ADDD57E03F9027F1489B0F88072447A6AFBCBF3C6D3AA04CF453814",
     "date":  "2026-12-09",
     "signe":  false,
-    "notes":  "Corrections : nettoyage de disque qui annonçait un succès sans rien libérer ; reprise abîmée ou fermée par erreur signalée et gardée ; Gérer · Sessions sans faux « aucun fichier ouvert » ; corrections dont le nom contient une virgule ; rapports et sauvegardes dont l\u0027écriture échoue"
+    "notes":  "Sécurité : sauvegarde Wi-Fi sans aucun mot de passe ; session administrateur fermée au plus tard après 4 h ; identifiants winget du catalogue contrôlés ; outil de prise en main du catalogue lancé après accord (éditeur affiché)"
 }
