@@ -24,7 +24,11 @@ function Get-CertificatSignature {
 }
 
 # Signature Authenticode ajoutée en fin de fichier : retirée pour comparer avec les modules.
-function Remove-BlocSignature([string]$Texte) { $Texte -replace '(?s)\r\n# SIG # Begin signature block\r\n.*# SIG # End signature block\r\n$', "`r`n" }
+# Signature de l'éditeur (dernière ligne « # XPhare-Signature: … », ajoutée par Publier.ps1) : retirée aussi.
+function Remove-BlocSignature([string]$Texte) {
+    $Texte = $Texte -replace '\r\n# XPhare-Signature: [A-Za-z0-9+/=]+\r\n$', "`r`n"
+    $Texte -replace '(?s)\r\n# SIG # Begin signature block\r\n.*# SIG # End signature block\r\n$', "`r`n"
+}
 
 $modules = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.ps1' -File | Where-Object Name -match '^\d{3}-' | Sort-Object Name)
 if (-not $modules) { Write-Host 'Aucun module NNN-Nom.ps1 trouvé.' -ForegroundColor Red; exit 2 }

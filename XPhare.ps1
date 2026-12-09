@@ -46,10 +46,13 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 #region Version publiée
 # Numéro de la version publiée sur GitHub (aaaa.mm.jj, puis .2, .3… pour une deuxième version le même jour).
 # Changé seulement par Publier.ps1, jamais à la main : il est comparé à celui du manifeste en ligne.
-$ReleaseVersion = '2026.12.08.7'
+$ReleaseVersion = '2026.12.09'
 # Manifeste de la dernière version publiée (numéro, fichier, empreinte SHA-256), écrit par Publier.ps1.
 # Le catalogue peut en donner un autre (Réglage;MiseAJour;https://…) ou couper la vérification (Réglage;MiseAJour;Non).
 $UpdateManifestUrl = 'https://raw.githubusercontent.com/aymeric1824-dot/XPhare/main/version.json'
+# Clé publique de l'éditeur (RSA) : toute nouvelle version (en ligne ou du dossier commun) doit être signée par la clé
+# privée correspondante, gardée sur le poste de publication. Écrite par Creer-cle-publication.ps1, jamais à la main.
+$UpdatePublicKey = ''
 #endregion
 #region Reprise des anciens noms
 # Seul endroit du code qui cite l'ancien nom de l'outil. Au lancement, ce qu'il avait laissé sous ce nom (fichiers de la
@@ -19447,6 +19450,51 @@ function Invoke-SelfTest {
         $ContentScroll.ScrollToVerticalOffset([Math]::Max(0, $top + $bar.ActualHeight - $ContentScroll.ViewportHeight + 16)); Update-UI
         Save-WindowImage (Join-Path $LogDir "AutoTest_$($Stamp)_diagnostic_outils.png")
     }
+    & $step 'Mise à jour signée : acceptée ; altérée, non signée, autre clé ou plus ancienne refusée' {
+        # Clé d'essai jetable : version suivante de ce fichier signée, puis variantes qui doivent toutes être refusées.
+        $k = New-Object Security.Cryptography.RSACryptoServiceProvider 2048
+        $other = New-Object Security.Cryptography.RSACryptoServiceProvider 2048
+        try {
+            $pub = $k.ToXmlString($false)
+            $txt = [IO.File]::ReadAllText($ToolFile.FullName, [Text.Encoding]::UTF8) -replace '\r\n# XPhare-Signature: [A-Za-z0-9+/=]+\r\n$', "`r`n"
+            $next = '2099.01.01.1'
+            $txt = [regex]::Replace($txt, "(?m)^\`$ReleaseVersion = '[\d.]+'", "`$ReleaseVersion = '$next'")
+            $make = { param([string]$t, [string]$v, $key, [string]$signedText)
+                $ms = New-Object IO.MemoryStream
+                $b = [byte[]]((New-Object Text.UTF8Encoding $true).GetPreamble() + [Text.Encoding]::UTF8.GetBytes($t))
+                $ms.Write($b, 0, $b.Length)
+                if ($key) {
+                    $body = $ms.ToArray()
+                    $src = if ($signedText) { $signedText } else { Get-ToolSignedText $v (Get-Sha256Hex $body) }
+                    $l = [Text.Encoding]::ASCII.GetBytes("# XPhare-Signature: $([Convert]::ToBase64String($key.SignData([Text.Encoding]::UTF8.GetBytes($src), 'SHA256')))`r`n")
+                    $ms.Write($l, 0, $l.Length)
+                }
+                , $ms.ToArray()
+            }
+            $good = & $make $txt $next $k
+            $why = Test-ToolUpdateBytes $good (Get-Sha256Hex $good) $next $pub
+            if ($why) { throw "version signée refusée : $why" }
+            $cases = @(
+                , @('non signée', (& $make $txt $next $null), 'non signée')
+                , @('autre clé', (& $make $txt $next $other), 'signature invalide')
+                , @('plus ancienne', (& $make ([regex]::Replace($txt, "(?m)^\`$ReleaseVersion = '[\d.]+'", "`$ReleaseVersion = '2000.01.01'")) '2000.01.01' $k), 'pas plus récente'))
+            # Fichier modifié après signature : la signature de l'original est recollée sur le fichier changé.
+            $orig = [byte[]]((New-Object Text.UTF8Encoding $true).GetPreamble() + [Text.Encoding]::UTF8.GetBytes($txt))
+            $cases += , @('altérée', (& $make ($txt -replace '#region Configuration', "#region Configuration`r`n# ajout") $next $k (Get-ToolSignedText $next (Get-Sha256Hex $orig))), 'signature invalide')
+            foreach ($c in $cases) {
+                $w = Test-ToolUpdateBytes $c[1] '' '' $pub
+                if ($w -notmatch $c[2]) { throw "version $($c[0]) : « $w » au lieu de « $($c[2]) »" }
+            }
+            if ((Test-ToolUpdateBytes $good '' '2099.01.01.2' $pub) -notmatch 'différent') { throw 'numéro annoncé différent accepté' }
+            if ((Test-ToolUpdateBytes $good ('0' * 64) $next $pub) -notmatch 'empreinte') { throw 'empreinte différente acceptée' }
+            if ((Test-ToolSignature $good '').Ok) { throw 'acceptée sans clé publique' }
+            # Mode transitoire (aucune clé intégrée) : non signée acceptée si plus récente, jamais plus ancienne ni d'un autre numéro.
+            if ($w = Test-ToolUpdateBytes $cases[0][1] '' $next '') { throw "mode transitoire : version plus récente refusée ($w)" }
+            if ((Test-ToolUpdateBytes $cases[2][1] '' '' '') -notmatch 'pas plus récente') { throw 'mode transitoire : version plus ancienne acceptée' }
+            if ((Test-ToolUpdateBytes $cases[0][1] '' '2099.01.01.2' '') -notmatch 'différent') { throw 'mode transitoire : numéro différent accepté' }
+        }
+        finally { $k.Dispose(); $other.Dispose() }
+    }
     & $step 'Guides' { if ($DiagGuides.Count -lt 4) { throw "$($DiagGuides.Count) guide(s)" } }
     & $step 'Rapport de diagnostic' { $f = Export-DiagReport; if (-not $f -or -not (Test-Path -LiteralPath $f)) { throw 'fichier non créé' }; Move-Item -LiteralPath $f -Destination (Join-Path $LogDir "AutoTest_$($Stamp)_rapport.html") -Force }
     & $step 'Export JSON puis parc' {
@@ -20947,30 +20995,31 @@ function Find-ShareToolUpdate {
 }
 
 # Fichier de remplacement acceptable : UTF-8 avec BOM (sinon PowerShell 5.1 lit mal les accents) et sans erreur de syntaxe.
-function Test-ToolFileValid([string]$Path) {
-    $b = [IO.File]::ReadAllBytes($Path)
+function Test-ToolFileValid([string]$Path) { Test-ToolBytesValid ([IO.File]::ReadAllBytes($Path)) }
+function Test-ToolBytesValid([byte[]]$b) {
     if ($b.Length -lt 3 -or $b[0] -ne 0xEF -or $b[1] -ne 0xBB -or $b[2] -ne 0xBF) { return 'fichier sans BOM UTF-8' }
     $err = $null; $tok = $null
-    [void][Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tok, [ref]$err)
+    $text = [Text.Encoding]::UTF8.GetString($b, 3, $b.Length - 3)
+    [void][Management.Automation.Language.Parser]::ParseInput($text, [ref]$tok, [ref]$err)
     if ($err) { return "$($err.Count) erreur(s) de syntaxe" }
-    if ([Text.Encoding]::UTF8.GetString($b) -notmatch '#region Configuration') { return 'ce n''est pas XPhare.ps1' }
+    if ($text -notmatch '#region Configuration') { return 'ce n''est pas XPhare.ps1' }
     ''
 }
 
 function Update-ToolFromShare($Source) {
     if ($script:Running -or $script:RunStarting) { Show-Toast 'Panier en cours : mettre à jour après sa fin' 'warn'; return }
-    $tmp = Join-Path $env:TEMP ('XPhare_maj_{0}.ps1' -f [guid]::NewGuid().ToString('N'))
     try {
-        Copy-Item -LiteralPath $Source.FullName -Destination $tmp -Force -ErrorAction Stop
-        $why = Test-ToolFileValid $tmp
+        # Lue une seule fois, vérifiée en mémoire puis écrite telle quelle : signature de l'éditeur obligatoire.
+        $bytes = [IO.File]::ReadAllBytes($Source.FullName)
+        $why = Test-ToolUpdateBytes $bytes
         if ($why) { throw "version du dossier commun refusée : $why" }
-        Install-ToolFile $tmp "depuis le dossier commun $($Source.FullName), du $('{0:dd/MM/yyyy à HH:mm}' -f $Source.LastWriteTime)"
+        Install-ToolBytes $bytes "version signée du dossier commun $($Source.FullName), du $('{0:dd/MM/yyyy à HH:mm}' -f $Source.LastWriteTime)"
     }
     catch {
+        # Jamais lancée quand même : une copie refusée peut avoir été modifiée par n'importe qui ayant accès au partage.
         Write-Log "Mise à jour de l'outil impossible : $($_.Exception.Message)" 'ERROR'
-        if ((Show-XMessage "Mise à jour impossible ici :`n$($_.Exception.Message)`n`nLancer directement la version du dossier commun ?" 'XPhare · Mise à jour' 'YesNo' 'Warning') -eq 'Yes') { Start-NewerCopy $Source.FullName }
+        [void](Show-XMessage "Mise à jour refusée :`n$($_.Exception.Message)`n`nLa version actuelle est gardée. Prévenir l'éditeur de XPhare : la copie du dossier commun n'est pas une version signée." 'XPhare · Mise à jour' 'OK' 'Warning')
     }
-    finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
 }
 
 # Au lancement (une fois la fenêtre affichée) : proposée seulement si le dossier commun a une version plus récente.
@@ -20987,7 +21036,9 @@ function Invoke-ShareUpdateCheck {
 function Publish-ToolToShare {
     $dst = Get-ShareToolPath
     if (-not $dst) { Show-Toast 'Aucun dossier commun : ligne Réglage;Partage du catalogue' 'info'; return }
-    $why = Test-ToolFileValid $ToolFile.FullName
+    $own = [IO.File]::ReadAllBytes($ToolFile.FullName)
+    $why = Test-ToolBytesValid $own
+    if (-not $why -and $UpdatePublicKey) { $s = Test-ToolSignature $own; if (-not $s.Ok) { $why = "$($s.Why) (seule une version signée par l'éditeur peut être publiée)" } }
     if ($why) { Show-Toast "Version non publiée : $why" 'err'; return }
     if ((Show-XMessage "Copier cette version ($ToolVersion) dans $dst ?`n`nLes autres techniciens se verront proposer la mise à jour au prochain lancement." 'XPhare · Publier' 'YesNo' 'Question') -ne 'Yes') { return }
     try {
@@ -21001,8 +21052,11 @@ function Publish-ToolToShare {
 #endregion
 #region Mise à jour en ligne (GitHub) : proposée en un clic au lancement, vérifiée au plus une fois par jour
 # Le manifeste version.json (écrit par Publier.ps1) donne le numéro de la dernière version, le nom du fichier et son
-# empreinte SHA-256. La nouvelle version n'est installée que si son empreinte est celle annoncée, si elle se lit sans
-# erreur de syntaxe et, quand la version actuelle est signée, si elle est signée par le même éditeur.
+# empreinte SHA-256. La nouvelle version n'est installée que si elle porte la signature de l'éditeur (dernière ligne
+# « # XPhare-Signature: … », vérifiée avec la clé publique $UpdatePublicKey), si son numéro signé est celui annoncé et
+# plus récent, si son empreinte est celle annoncée et si elle se lit sans erreur de syntaxe. Le manifeste seul ne
+# suffit jamais : qui modifie le dépôt ou le dossier commun ne peut pas faire installer une version non signée.
+# Les octets sont lus une seule fois, vérifiés en mémoire puis écrits tels quels (pas de fichier relu entre-temps).
 # L'ancienne version est gardée en .bak ; l'outil se relance avec le panier coché.
 $UpdateCheckHours = 20
 $UpdateTimeoutSec = 8
@@ -21053,30 +21107,72 @@ function Find-OnlineToolUpdate {
     if ((Compare-ToolVersion $m.Version $ReleaseVersion) -gt 0) { $m } else { $null }
 }
 
-# Signature exigée seulement si la version actuelle est signée : même éditeur (sujet du certificat), signature valide.
-function Test-UpdateSignature([string]$New, [string]$Current) {
-    $cur = Get-AuthenticodeSignature -LiteralPath $Current -ErrorAction SilentlyContinue
-    if (-not $cur -or $cur.Status -ne 'Valid') { return '' }
-    $sig = Get-AuthenticodeSignature -LiteralPath $New -ErrorAction SilentlyContinue
-    if (-not $sig -or $sig.Status -ne 'Valid') { return "nouvelle version non signée ou signature invalide ($(if ($sig) { $sig.Status } else { 'illisible' }))" }
-    if ($sig.SignerCertificate.Subject -ne $cur.SignerCertificate.Subject) { return "nouvelle version signée par un autre éditeur ($($sig.SignerCertificate.Subject))" }
+$ToolSignatureMarker = "`r`n# XPhare-Signature: "
+
+# Texte signé pour une version : nom, numéro et empreinte du fichier sans sa ligne de signature.
+function Get-ToolSignedText([string]$Version, [string]$Sha256) { "XPhare|$Version|$($Sha256.ToUpperInvariant())" }
+
+function Get-Sha256Hex([byte[]]$Bytes) {
+    $h = [Security.Cryptography.SHA256]::Create()
+    try { -join ($h.ComputeHash($Bytes) | ForEach-Object { $_.ToString('X2') }) } finally { $h.Dispose() }
+}
+
+# Signature de l'éditeur : @{ Ok; Why; Version } (Why vide = signature valide pour ce numéro de version).
+function Test-ToolSignature([byte[]]$Bytes, [string]$PublicKeyXml = $UpdatePublicKey) {
+    $no = { param($w) @{ Ok = $false; Why = $w; Version = '' } }
+    if (-not $PublicKeyXml) { return & $no 'aucune clé de publication dans cette version de XPhare (mise à jour impossible : installer la nouvelle version à la main)' }
+    $mark = [Text.Encoding]::ASCII.GetBytes($ToolSignatureMarker)
+    # Dernière occurrence du repère : la signature est la dernière ligne du fichier.
+    $at = -1
+    for ($i = $Bytes.Length - $mark.Length; $i -ge [Math]::Max(0, $Bytes.Length - 2048); $i--) {
+        $hit = $true
+        for ($j = 0; $j -lt $mark.Length; $j++) { if ($Bytes[$i + $j] -ne $mark[$j]) { $hit = $false; break } }
+        if ($hit) { $at = $i; break }
+    }
+    if ($at -lt 0) { return & $no 'version non signée par l''éditeur' }
+    $body = New-Object byte[] ($at + 2)
+    [Array]::Copy($Bytes, $body, $at + 2)
+    $b64 = [Text.Encoding]::ASCII.GetString($Bytes, $at + $mark.Length, $Bytes.Length - $at - $mark.Length).Trim()
+    $sig = try { [Convert]::FromBase64String($b64) } catch { return & $no 'signature illisible' }
+    $m = [regex]::Match([Text.Encoding]::UTF8.GetString($body), "(?m)^\`$ReleaseVersion = '(\d{4}\.\d{2}\.\d{2}(?:\.\d{1,3})?)'")
+    if (-not $m.Success) { return & $no 'numéro de version introuvable dans le fichier' }
+    $v = $m.Groups[1].Value
+    $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
+    try {
+        $rsa.FromXmlString($PublicKeyXml)
+        $ok = $rsa.VerifyData([Text.Encoding]::UTF8.GetBytes((Get-ToolSignedText $v (Get-Sha256Hex $body))), 'SHA256', $sig)
+    }
+    catch { return & $no "signature non vérifiable ($($_.Exception.Message))" }
+    finally { $rsa.Dispose() }
+    if (-not $ok) { return & $no 'signature invalide (fichier modifié, ou signé par une autre clé que celle de l''éditeur)' }
+    @{ Ok = $true; Why = ''; Version = $v }
+}
+
+# Nouvelle version acceptée ou refusée, avec la raison (vide = acceptée) : signée, plus récente que celle-ci, du numéro
+# annoncé s'il y en a un, lisible ; empreinte du manifeste vérifiée s'il y en a une.
+function Test-ToolUpdateBytes([byte[]]$Bytes, [string]$Sha256 = '', [string]$Version = '', [string]$PublicKeyXml = $UpdatePublicKey) {
+    if (-not $Bytes -or -not $Bytes.Length) { return 'fichier vide ou non téléchargé' }
+    if ($Sha256 -and (Get-Sha256Hex $Bytes) -ne $Sha256.ToUpperInvariant()) { return 'empreinte différente de celle annoncée' }
+    $why = Test-ToolBytesValid $Bytes
+    if ($why) { return $why }
+    # Mode transitoire : version construite sans clé de publication (pas encore créée) : signature non exigée, mais
+    # numéro, ancienneté, empreinte et lisibilité toujours contrôlés. Dès qu'une clé est intégrée, signature obligatoire.
+    $s = if ($PublicKeyXml) { Test-ToolSignature $Bytes $PublicKeyXml }
+         else {
+             $m = [regex]::Match([Text.Encoding]::UTF8.GetString($Bytes), "(?m)^\`$ReleaseVersion = '(\d{4}\.\d{2}\.\d{2}(?:\.\d{1,3})?)'")
+             if ($m.Success) { @{ Ok = $true; Why = ''; Version = $m.Groups[1].Value } } else { @{ Ok = $false; Why = 'numéro de version introuvable dans le fichier'; Version = '' } }
+         }
+    if (-not $s.Ok) { return $s.Why }
+    if ($Version -and $s.Version -ne $Version) { return "numéro du fichier ($($s.Version)) différent de celui annoncé ($Version)" }
+    if ((Compare-ToolVersion $s.Version $ReleaseVersion) -le 0) { return "version $($s.Version) pas plus récente que celle-ci ($ReleaseVersion)" }
     ''
 }
 
-# Fichier téléchargé accepté ou refusé, avec la raison (vide = accepté).
-function Test-DownloadedTool([string]$Path, [string]$Sha256, [string]$Current) {
-    if (-not (Test-Path -LiteralPath $Path)) { return 'fichier non téléchargé' }
-    if ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $Sha256.ToUpperInvariant()) { return 'empreinte différente de celle annoncée' }
-    $why = Test-ToolFileValid $Path
-    if ($why) { return $why }
-    Test-UpdateSignature $Path $Current
-}
-
-# Remplacement de l'outil par un fichier déjà vérifié : ancienne version en .bak, puis relance (panier coché repris).
-function Install-ToolFile([string]$Verified, [string]$Origin) {
+# Remplacement de l'outil par des octets déjà vérifiés (écrits tels quels) : ancienne version en .bak, puis relance.
+function Install-ToolBytes([byte[]]$Bytes, [string]$Origin) {
     $self = $ToolFile.FullName
     Copy-Item -LiteralPath $self -Destination "$self.bak" -Force -ErrorAction Stop
-    Copy-Item -LiteralPath $Verified -Destination $self -Force -ErrorAction Stop
+    [IO.File]::WriteAllBytes($self, $Bytes)
     Write-Log "Outil mis à jour ($Origin) ; ancienne version : $self.bak"
     Write-Log 'Version modifiée : la valider de nouveau (Apparence > Valider cette version) si la vérification d''intégrité est utilisée.' 'WARN'
     Start-NewerCopy $self
@@ -21095,9 +21191,12 @@ function Update-ToolFromOnline($Manifest) {
             catch { $_.Exception.Message }
         })
         if ($r.Count -and $r[0]) { throw "téléchargement impossible ($($r[0]))" }
-        $why = Test-DownloadedTool $tmp $Manifest.Sha256 $ToolFile.FullName
+        if (-not (Test-Path -LiteralPath $tmp)) { throw 'fichier non téléchargé' }
+        $bytes = [IO.File]::ReadAllBytes($tmp)
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+        $why = Test-ToolUpdateBytes $bytes $Manifest.Sha256 $Manifest.Version
         if ($why) { throw "version $($Manifest.Version) refusée : $why" }
-        Install-ToolFile $tmp "version $($Manifest.Version) téléchargée depuis $($Manifest.Url)"
+        Install-ToolBytes $bytes "version $($Manifest.Version) signée, téléchargée depuis $($Manifest.Url)"
     }
     catch {
         Write-Log "Mise à jour en ligne impossible : $($_.Exception.Message)" 'ERROR'

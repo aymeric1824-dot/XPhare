@@ -1,8 +1,8 @@
 {
-    "version":  "2026.12.08.7",
+    "version":  "2026.12.09",
     "fichier":  "XPhare.ps1",
-    "sha256":  "A521E2782253EC8AA7A3724A7F980B5AA1374EAEE6CE01D2AADB113C3EFEBA52",
-    "date":  "2026-12-08",
+    "sha256":  "F0B98440B7B109E3E2D3281A41B0505930A763F82CBDBBEE5D3CEFED17092E96",
+    "date":  "2026-12-09",
     "signe":  false,
-    "notes":  "Diagnostic : barre réorganisée (thèmes repliables, outils en trois menus, un seul « Tout corriger » dans À traiter) ; notes de santé du contrôle et du diagnostic nommées distinctement"
+    "notes":  "Mises à jour : vérifiées en mémoire puis écrites telles quelles, plus de retour à une version plus ancienne, copie refusée du dossier commun jamais lancée ; signature de l\u0027éditeur prête (obligatoire dès la création de la clé)"
 }

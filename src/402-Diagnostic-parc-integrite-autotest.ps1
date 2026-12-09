@@ -320,6 +320,51 @@ function Invoke-SelfTest {
         $ContentScroll.ScrollToVerticalOffset([Math]::Max(0, $top + $bar.ActualHeight - $ContentScroll.ViewportHeight + 16)); Update-UI
         Save-WindowImage (Join-Path $LogDir "AutoTest_$($Stamp)_diagnostic_outils.png")
     }
+    & $step 'Mise à jour signée : acceptée ; altérée, non signée, autre clé ou plus ancienne refusée' {
+        # Clé d'essai jetable : version suivante de ce fichier signée, puis variantes qui doivent toutes être refusées.
+        $k = New-Object Security.Cryptography.RSACryptoServiceProvider 2048
+        $other = New-Object Security.Cryptography.RSACryptoServiceProvider 2048
+        try {
+            $pub = $k.ToXmlString($false)
+            $txt = [IO.File]::ReadAllText($ToolFile.FullName, [Text.Encoding]::UTF8) -replace '\r\n# XPhare-Signature: [A-Za-z0-9+/=]+\r\n$', "`r`n"
+            $next = '2099.01.01.1'
+            $txt = [regex]::Replace($txt, "(?m)^\`$ReleaseVersion = '[\d.]+'", "`$ReleaseVersion = '$next'")
+            $make = { param([string]$t, [string]$v, $key, [string]$signedText)
+                $ms = New-Object IO.MemoryStream
+                $b = [byte[]]((New-Object Text.UTF8Encoding $true).GetPreamble() + [Text.Encoding]::UTF8.GetBytes($t))
+                $ms.Write($b, 0, $b.Length)
+                if ($key) {
+                    $body = $ms.ToArray()
+                    $src = if ($signedText) { $signedText } else { Get-ToolSignedText $v (Get-Sha256Hex $body) }
+                    $l = [Text.Encoding]::ASCII.GetBytes("# XPhare-Signature: $([Convert]::ToBase64String($key.SignData([Text.Encoding]::UTF8.GetBytes($src), 'SHA256')))`r`n")
+                    $ms.Write($l, 0, $l.Length)
+                }
+                , $ms.ToArray()
+            }
+            $good = & $make $txt $next $k
+            $why = Test-ToolUpdateBytes $good (Get-Sha256Hex $good) $next $pub
+            if ($why) { throw "version signée refusée : $why" }
+            $cases = @(
+                , @('non signée', (& $make $txt $next $null), 'non signée')
+                , @('autre clé', (& $make $txt $next $other), 'signature invalide')
+                , @('plus ancienne', (& $make ([regex]::Replace($txt, "(?m)^\`$ReleaseVersion = '[\d.]+'", "`$ReleaseVersion = '2000.01.01'")) '2000.01.01' $k), 'pas plus récente'))
+            # Fichier modifié après signature : la signature de l'original est recollée sur le fichier changé.
+            $orig = [byte[]]((New-Object Text.UTF8Encoding $true).GetPreamble() + [Text.Encoding]::UTF8.GetBytes($txt))
+            $cases += , @('altérée', (& $make ($txt -replace '#region Configuration', "#region Configuration`r`n# ajout") $next $k (Get-ToolSignedText $next (Get-Sha256Hex $orig))), 'signature invalide')
+            foreach ($c in $cases) {
+                $w = Test-ToolUpdateBytes $c[1] '' '' $pub
+                if ($w -notmatch $c[2]) { throw "version $($c[0]) : « $w » au lieu de « $($c[2]) »" }
+            }
+            if ((Test-ToolUpdateBytes $good '' '2099.01.01.2' $pub) -notmatch 'différent') { throw 'numéro annoncé différent accepté' }
+            if ((Test-ToolUpdateBytes $good ('0' * 64) $next $pub) -notmatch 'empreinte') { throw 'empreinte différente acceptée' }
+            if ((Test-ToolSignature $good '').Ok) { throw 'acceptée sans clé publique' }
+            # Mode transitoire (aucune clé intégrée) : non signée acceptée si plus récente, jamais plus ancienne ni d'un autre numéro.
+            if ($w = Test-ToolUpdateBytes $cases[0][1] '' $next '') { throw "mode transitoire : version plus récente refusée ($w)" }
+            if ((Test-ToolUpdateBytes $cases[2][1] '' '' '') -notmatch 'pas plus récente') { throw 'mode transitoire : version plus ancienne acceptée' }
+            if ((Test-ToolUpdateBytes $cases[0][1] '' '2099.01.01.2' '') -notmatch 'différent') { throw 'mode transitoire : numéro différent accepté' }
+        }
+        finally { $k.Dispose(); $other.Dispose() }
+    }
     & $step 'Guides' { if ($DiagGuides.Count -lt 4) { throw "$($DiagGuides.Count) guide(s)" } }
     & $step 'Rapport de diagnostic' { $f = Export-DiagReport; if (-not $f -or -not (Test-Path -LiteralPath $f)) { throw 'fichier non créé' }; Move-Item -LiteralPath $f -Destination (Join-Path $LogDir "AutoTest_$($Stamp)_rapport.html") -Force }
     & $step 'Export JSON puis parc' {

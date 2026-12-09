@@ -258,30 +258,31 @@ function Find-ShareToolUpdate {
 }
 
 # Fichier de remplacement acceptable : UTF-8 avec BOM (sinon PowerShell 5.1 lit mal les accents) et sans erreur de syntaxe.
-function Test-ToolFileValid([string]$Path) {
-    $b = [IO.File]::ReadAllBytes($Path)
+function Test-ToolFileValid([string]$Path) { Test-ToolBytesValid ([IO.File]::ReadAllBytes($Path)) }
+function Test-ToolBytesValid([byte[]]$b) {
     if ($b.Length -lt 3 -or $b[0] -ne 0xEF -or $b[1] -ne 0xBB -or $b[2] -ne 0xBF) { return 'fichier sans BOM UTF-8' }
     $err = $null; $tok = $null
-    [void][Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tok, [ref]$err)
+    $text = [Text.Encoding]::UTF8.GetString($b, 3, $b.Length - 3)
+    [void][Management.Automation.Language.Parser]::ParseInput($text, [ref]$tok, [ref]$err)
     if ($err) { return "$($err.Count) erreur(s) de syntaxe" }
-    if ([Text.Encoding]::UTF8.GetString($b) -notmatch '#region Configuration') { return 'ce n''est pas XPhare.ps1' }
+    if ($text -notmatch '#region Configuration') { return 'ce n''est pas XPhare.ps1' }
     ''
 }
 
 function Update-ToolFromShare($Source) {
     if ($script:Running -or $script:RunStarting) { Show-Toast 'Panier en cours : mettre à jour après sa fin' 'warn'; return }
-    $tmp = Join-Path $env:TEMP ('XPhare_maj_{0}.ps1' -f [guid]::NewGuid().ToString('N'))
     try {
-        Copy-Item -LiteralPath $Source.FullName -Destination $tmp -Force -ErrorAction Stop
-        $why = Test-ToolFileValid $tmp
+        # Lue une seule fois, vérifiée en mémoire puis écrite telle quelle : signature de l'éditeur obligatoire.
+        $bytes = [IO.File]::ReadAllBytes($Source.FullName)
+        $why = Test-ToolUpdateBytes $bytes
         if ($why) { throw "version du dossier commun refusée : $why" }
-        Install-ToolFile $tmp "depuis le dossier commun $($Source.FullName), du $('{0:dd/MM/yyyy à HH:mm}' -f $Source.LastWriteTime)"
+        Install-ToolBytes $bytes "version signée du dossier commun $($Source.FullName), du $('{0:dd/MM/yyyy à HH:mm}' -f $Source.LastWriteTime)"
     }
     catch {
+        # Jamais lancée quand même : une copie refusée peut avoir été modifiée par n'importe qui ayant accès au partage.
         Write-Log "Mise à jour de l'outil impossible : $($_.Exception.Message)" 'ERROR'
-        if ((Show-XMessage "Mise à jour impossible ici :`n$($_.Exception.Message)`n`nLancer directement la version du dossier commun ?" 'XPhare · Mise à jour' 'YesNo' 'Warning') -eq 'Yes') { Start-NewerCopy $Source.FullName }
+        [void](Show-XMessage "Mise à jour refusée :`n$($_.Exception.Message)`n`nLa version actuelle est gardée. Prévenir l'éditeur de XPhare : la copie du dossier commun n'est pas une version signée." 'XPhare · Mise à jour' 'OK' 'Warning')
     }
-    finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
 }
 
 # Au lancement (une fois la fenêtre affichée) : proposée seulement si le dossier commun a une version plus récente.
@@ -298,7 +299,9 @@ function Invoke-ShareUpdateCheck {
 function Publish-ToolToShare {
     $dst = Get-ShareToolPath
     if (-not $dst) { Show-Toast 'Aucun dossier commun : ligne Réglage;Partage du catalogue' 'info'; return }
-    $why = Test-ToolFileValid $ToolFile.FullName
+    $own = [IO.File]::ReadAllBytes($ToolFile.FullName)
+    $why = Test-ToolBytesValid $own
+    if (-not $why -and $UpdatePublicKey) { $s = Test-ToolSignature $own; if (-not $s.Ok) { $why = "$($s.Why) (seule une version signée par l'éditeur peut être publiée)" } }
     if ($why) { Show-Toast "Version non publiée : $why" 'err'; return }
     if ((Show-XMessage "Copier cette version ($ToolVersion) dans $dst ?`n`nLes autres techniciens se verront proposer la mise à jour au prochain lancement." 'XPhare · Publier' 'YesNo' 'Question') -ne 'Yes') { return }
     try {
