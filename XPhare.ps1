@@ -46,7 +46,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 #region Version publiée
 # Numéro de la version publiée sur GitHub (aaaa.mm.jj, puis .2, .3… pour une deuxième version le même jour).
 # Changé seulement par Publier.ps1, jamais à la main : il est comparé à celui du manifeste en ligne.
-$ReleaseVersion = '2026.12.09.4'
+$ReleaseVersion = '2026.12.09.5'
 # Manifeste de la dernière version publiée (numéro, fichier, empreinte SHA-256), écrit par Publier.ps1.
 # Le catalogue peut en donner un autre (Réglage;MiseAJour;https://…) ou couper la vérification (Réglage;MiseAJour;Non).
 $UpdateManifestUrl = 'https://raw.githubusercontent.com/aymeric1824-dot/XPhare/main/version.json'
@@ -15891,7 +15891,9 @@ function Get-ClientAdvice {
 }
 
 function Export-InterventionSheet {
-    $info = Get-PosteInfo
+    # Infos du poste lues à côté (WMI : 0,3 à 0,5 s) : la fenêtre reste réactive pendant l'écriture de la fiche.
+    $info = try { Invoke-InBackground -Functions 'Get-PosteInfo', 'Get-BitLockerState' -Variables @{ IsAdmin = $IsAdmin } -Script { Get-PosteInfo } } catch { $null }
+    if (-not $info -or $info -isnot [Collections.Specialized.OrderedDictionary]) { $info = Get-PosteInfo }
     $journal = @(Get-JournalEntries)
     $changes = Get-SnapshotChanges
     $now = Get-Date
@@ -19564,6 +19566,12 @@ function Invoke-SelfTest {
         [void](New-DiagListCard $run)
         if (@($run.ListTimes).Count -ne 1 -or "$($run.ListTimes[0].Run.Text)" -notmatch 'en cours') { throw 'durée en cours non retrouvée dans la liste' }
     }
+    & $step 'Fiche : infos du poste lues à côté, identiques à la lecture directe' {
+        $bg = Invoke-InBackground -Functions 'Get-PosteInfo', 'Get-BitLockerState' -Variables @{ IsAdmin = $IsAdmin } -Script { Get-PosteInfo }
+        if ($bg -isnot [Collections.Specialized.OrderedDictionary]) { throw "résultat inattendu ($(if ($bg) { $bg.GetType().Name } else { 'vide' }))" }
+        $direct = Get-PosteInfo
+        foreach ($k in 'PC', 'N° série', 'Modèle', 'Windows', 'Domaine', 'BitLocker') { if ("$($bg[$k])" -ne "$($direct[$k])") { throw "« $k » différent : $($bg[$k]) / $($direct[$k])" } }
+    }
     & $step 'Sécurité : Wi-Fi sans mot de passe, identifiants winget, session administrateur' {
         $s = New-DataBackupScript @() @('Wifi') 'C:\Temp\XPhare\essai'
         if ($s -match 'key=clear') { throw 'mots de passe Wi-Fi exportés en clair' }
@@ -21802,10 +21810,14 @@ function Complete-Check($checks, $token) {
     Update-Alerts
     $script:LastAlerts = @($script:Alerts)
     # Fin de panier : fiche pour Mes cours (et fiche client) écrite sans attendre le bouton, pour ne jamais l'oublier.
+    # Écrite une fois le contrôle affiché et la fenêtre libre (instantané des logiciels et du Store : 2 à 3 s) : le
+    # technicien lit le bilan tout de suite, la fiche suit (message à la fin).
     if ($script:AutoFiche) {
         $script:AutoFiche = $false
-        try { $null = Export-InterventionSheet; Show-Toast 'Fiche pour Mes cours enregistrée (dossier Fiches de la clé)' 'ok' }
-        catch { Write-Log "Fiche pour Mes cours non créée : $($_.Exception.Message)" 'WARN' }
+        [void]$Window.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::ApplicationIdle, [Action]{
+            try { $null = Export-InterventionSheet; Show-Toast 'Fiche pour Mes cours enregistrée (dossier Fiches de la clé)' 'ok' }
+            catch { Write-Log "Fiche pour Mes cours non créée : $($_.Exception.Message)" 'WARN'; Show-Toast 'Fiche pour Mes cours non créée (voir le journal)' 'err' }
+        })
     }
     $warn = @($checks | Where-Object State -eq 'warn').Count
     $err = @($checks | Where-Object State -eq 'err').Count

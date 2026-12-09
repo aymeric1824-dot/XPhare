@@ -90,7 +90,9 @@ function Get-ClientAdvice {
 }
 
 function Export-InterventionSheet {
-    $info = Get-PosteInfo
+    # Infos du poste lues à côté (WMI : 0,3 à 0,5 s) : la fenêtre reste réactive pendant l'écriture de la fiche.
+    $info = try { Invoke-InBackground -Functions 'Get-PosteInfo', 'Get-BitLockerState' -Variables @{ IsAdmin = $IsAdmin } -Script { Get-PosteInfo } } catch { $null }
+    if (-not $info -or $info -isnot [Collections.Specialized.OrderedDictionary]) { $info = Get-PosteInfo }
     $journal = @(Get-JournalEntries)
     $changes = Get-SnapshotChanges
     $now = Get-Date

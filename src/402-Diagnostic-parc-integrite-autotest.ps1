@@ -375,6 +375,12 @@ function Invoke-SelfTest {
         [void](New-DiagListCard $run)
         if (@($run.ListTimes).Count -ne 1 -or "$($run.ListTimes[0].Run.Text)" -notmatch 'en cours') { throw 'durée en cours non retrouvée dans la liste' }
     }
+    & $step 'Fiche : infos du poste lues à côté, identiques à la lecture directe' {
+        $bg = Invoke-InBackground -Functions 'Get-PosteInfo', 'Get-BitLockerState' -Variables @{ IsAdmin = $IsAdmin } -Script { Get-PosteInfo }
+        if ($bg -isnot [Collections.Specialized.OrderedDictionary]) { throw "résultat inattendu ($(if ($bg) { $bg.GetType().Name } else { 'vide' }))" }
+        $direct = Get-PosteInfo
+        foreach ($k in 'PC', 'N° série', 'Modèle', 'Windows', 'Domaine', 'BitLocker') { if ("$($bg[$k])" -ne "$($direct[$k])") { throw "« $k » différent : $($bg[$k]) / $($direct[$k])" } }
+    }
     & $step 'Sécurité : Wi-Fi sans mot de passe, identifiants winget, session administrateur' {
         $s = New-DataBackupScript @() @('Wifi') 'C:\Temp\XPhare\essai'
         if ($s -match 'key=clear') { throw 'mots de passe Wi-Fi exportés en clair' }

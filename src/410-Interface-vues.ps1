@@ -225,10 +225,14 @@ function Complete-Check($checks, $token) {
     Update-Alerts
     $script:LastAlerts = @($script:Alerts)
     # Fin de panier : fiche pour Mes cours (et fiche client) écrite sans attendre le bouton, pour ne jamais l'oublier.
+    # Écrite une fois le contrôle affiché et la fenêtre libre (instantané des logiciels et du Store : 2 à 3 s) : le
+    # technicien lit le bilan tout de suite, la fiche suit (message à la fin).
     if ($script:AutoFiche) {
         $script:AutoFiche = $false
-        try { $null = Export-InterventionSheet; Show-Toast 'Fiche pour Mes cours enregistrée (dossier Fiches de la clé)' 'ok' }
-        catch { Write-Log "Fiche pour Mes cours non créée : $($_.Exception.Message)" 'WARN' }
+        [void]$Window.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::ApplicationIdle, [Action]{
+            try { $null = Export-InterventionSheet; Show-Toast 'Fiche pour Mes cours enregistrée (dossier Fiches de la clé)' 'ok' }
+            catch { Write-Log "Fiche pour Mes cours non créée : $($_.Exception.Message)" 'WARN'; Show-Toast 'Fiche pour Mes cours non créée (voir le journal)' 'err' }
+        })
     }
     $warn = @($checks | Where-Object State -eq 'warn').Count
     $err = @($checks | Where-Object State -eq 'err').Count

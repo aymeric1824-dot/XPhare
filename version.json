@@ -1,8 +1,8 @@
 {
-    "version":  "2026.12.09.4",
+    "version":  "2026.12.09.5",
     "fichier":  "XPhare.ps1",
-    "sha256":  "914124BE9D34CEEC0FF46AFD2A8F8D80C846ADF6CBF04D57BF3E0AAC4622547E",
+    "sha256":  "01980D53C5EDBD5A54C774FCFBB8CD15678A708439C3EE70D5FAC990C5D4F7E4",
     "date":  "2026-12-09",
     "signe":  false,
-    "notes":  "Fluidité : logiciels installés lus 15 fois plus vite (avant et après chaque installateur, fin de panier, alertes) ; fin de panier sans calcul des alertes en double ; suivi des corrections sans redessiner la liste toutes les 5 secondes"
+    "notes":  "Fluidité : fin de panier, le contrôle du poste s\u0027affiche tout de suite ; la fiche pour Mes cours est écrite ensuite, fenêtre libre, avec un message à la fin"
 }
