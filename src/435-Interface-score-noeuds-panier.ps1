@@ -351,7 +351,12 @@ function New-DiagListCard($Run) {
         elseif ($h.Ok) { & $add '✓' '#3FB950' $h.Name "terminée · $d" $false }
         else { & $add '✕' '#FF6A60' $h.Name "erreur · $(("$($h.Text)" -replace '\s+', ' ').Trim())" $false }
     }
-    foreach ($a in @($Run.Active)) { & $add '●' '#4DA3FF' $a.Name "en cours · $(Format-Elapsed $a.StartedAt)" $true }
+    # Durées « en cours » gardées : la minuterie les met à jour sans redessiner toute la liste.
+    $Run.ListTimes = New-Object System.Collections.ArrayList
+    foreach ($a in @($Run.Active)) {
+        & $add '●' '#4DA3FF' $a.Name "en cours · $(Format-Elapsed $a.StartedAt)" $true
+        [void]$Run.ListTimes.Add(@{ Run = @($lines.Children[$lines.Children.Count - 1].Inlines)[-1]; Item = $a })
+    }
     # En attente : bouton « Retirer » (la tâche n'est pas lancée).
     $i = 0
     foreach ($q in @($Run.Queue)) {
@@ -449,7 +454,9 @@ $FollowTimer.Interval = [TimeSpan]::FromSeconds(1)
 $FollowTimer.Add_Tick({
     if (-not $script:FollowRun) { return }
     foreach ($it in @($script:FollowRun.Active)) { if ($it.FollowCard) { Update-FollowEta $it } }
-    if ((++$script:FollowTicks % 5) -eq 0) { Update-FollowHead; if ($script:FollowRun.Diag -and @($script:FollowRun.Active).Count) { Update-FollowPanel } }
+    # Liste des corrections : seulement les durées en cours (la liste est redessinée à chaque fin de tâche).
+    if ($script:FollowRun.Diag) { foreach ($x in @($script:FollowRun.ListTimes)) { if ($x.Run) { $x.Run.Text = "   en cours · $(Format-Elapsed $x.Item.StartedAt)" } } }
+    if ((++$script:FollowTicks % 5) -eq 0) { Update-FollowHead }
 })
 
 function Start-FollowPanel($Run) {

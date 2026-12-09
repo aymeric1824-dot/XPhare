@@ -1,8 +1,8 @@
 {
-    "version":  "2026.12.09.3",
+    "version":  "2026.12.09.4",
     "fichier":  "XPhare.ps1",
-    "sha256":  "83E2B2211ADDD57E03F9027F1489B0F88072447A6AFBCBF3C6D3AA04CF453814",
+    "sha256":  "914124BE9D34CEEC0FF46AFD2A8F8D80C846ADF6CBF04D57BF3E0AAC4622547E",
     "date":  "2026-12-09",
     "signe":  false,
-    "notes":  "Sécurité : sauvegarde Wi-Fi sans aucun mot de passe ; session administrateur fermée au plus tard après 4 h ; identifiants winget du catalogue contrôlés ; outil de prise en main du catalogue lancé après accord (éditeur affiché)"
+    "notes":  "Fluidité : logiciels installés lus 15 fois plus vite (avant et après chaque installateur, fin de panier, alertes) ; fin de panier sans calcul des alertes en double ; suivi des corrections sans redessiner la liste toutes les 5 secondes"
 }

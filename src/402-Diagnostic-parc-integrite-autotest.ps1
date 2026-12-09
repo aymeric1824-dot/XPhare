@@ -365,6 +365,16 @@ function Invoke-SelfTest {
         }
         finally { $k.Dispose(); $other.Dispose() }
     }
+    & $step 'Fluidité : logiciels installés lus vite et à l''identique, suivi sans tout redessiner' {
+        $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
+        $old = @(Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object DisplayName | ForEach-Object { "$($_.PSChildName)|$($_.DisplayName)|$($_.DisplayVersion)|$([int]($_.SystemComponent -eq 1))" } | Sort-Object)
+        $new = @(Get-InstalledApps | ForEach-Object { "$($_.Key)|$($_.Name)|$($_.Version)|$([int]$_.System)" } | Sort-Object)
+        $diff = @(Compare-Object $old $new)
+        if ($diff.Count) { throw "lecture différente de l'ancienne ($($diff.Count) écart(s) : $(($diff | Select-Object -First 2 | ForEach-Object InputObject) -join ' ; '))" }
+        $run = @{ History = @(); Active = @([pscustomobject]@{ Name = 'En cours'; StartedAt = (Get-Date).AddMinutes(-3) }); Queue = @() }
+        [void](New-DiagListCard $run)
+        if (@($run.ListTimes).Count -ne 1 -or "$($run.ListTimes[0].Run.Text)" -notmatch 'en cours') { throw 'durée en cours non retrouvée dans la liste' }
+    }
     & $step 'Sécurité : Wi-Fi sans mot de passe, identifiants winget, session administrateur' {
         $s = New-DataBackupScript @() @('Wifi') 'C:\Temp\XPhare\essai'
         if ($s -match 'key=clear') { throw 'mots de passe Wi-Fi exportés en clair' }

@@ -46,7 +46,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 #region Version publiée
 # Numéro de la version publiée sur GitHub (aaaa.mm.jj, puis .2, .3… pour une deuxième version le même jour).
 # Changé seulement par Publier.ps1, jamais à la main : il est comparé à celui du manifeste en ligne.
-$ReleaseVersion = '2026.12.09.3'
+$ReleaseVersion = '2026.12.09.4'
 # Manifeste de la dernière version publiée (numéro, fichier, empreinte SHA-256), écrit par Publier.ps1.
 # Le catalogue peut en donner un autre (Réglage;MiseAJour;https://…) ou couper la vérification (Réglage;MiseAJour;Non).
 $UpdateManifestUrl = 'https://raw.githubusercontent.com/aymeric1824-dot/XPhare/main/version.json'
@@ -6145,13 +6145,31 @@ Set-Content -LiteralPath $(ConvertTo-PsLiteral $result) -Value ((& `$free) - `$b
 #region Détection des logiciels installés
 function ConvertTo-Norm([string]$s) { $s.ToLower() -replace '[^a-z0-9]', '' }
 
+# Lecture directe du registre (Get-ItemProperty : 0,5 à 0,8 s, appelé avant et après chaque installateur, en fin de
+# panier et pour les alertes ; ici quelques dizaines de millisecondes). System : composant caché de Windows.
 function Get-InstalledApps {
-    $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
-            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
-            'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
-    @(Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object DisplayName | ForEach-Object {
-        [pscustomobject]@{ Name = $_.DisplayName; Key = $_.PSChildName; Norm = ConvertTo-Norm $_.DisplayName; Version = "$($_.DisplayVersion)" }
-    })
+    $roots = @(@([Microsoft.Win32.Registry]::LocalMachine, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'),
+               @([Microsoft.Win32.Registry]::LocalMachine, 'SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'),
+               @([Microsoft.Win32.Registry]::CurrentUser, 'Software\Microsoft\Windows\CurrentVersion\Uninstall'))
+    $list = New-Object System.Collections.ArrayList
+    foreach ($r in $roots) {
+        $base = try { $r[0].OpenSubKey($r[1]) } catch { $null }
+        if (-not $base) { continue }
+        try {
+            foreach ($sub in $base.GetSubKeyNames()) {
+                $k = try { $base.OpenSubKey($sub) } catch { $null }
+                if (-not $k) { continue }
+                try {
+                    $name = "$($k.GetValue('DisplayName'))"
+                    if (-not $name) { continue }
+                    [void]$list.Add([pscustomobject]@{ Name = $name; Key = $sub; Norm = ConvertTo-Norm $name; Version = "$($k.GetValue('DisplayVersion'))"; System = "$($k.GetValue('SystemComponent'))" -eq '1' })
+                }
+                finally { $k.Close() }
+            }
+        }
+        finally { $base.Close() }
+    }
+    $list.ToArray()
 }
 
 function Get-NameTokens([string]$s) {
@@ -16766,7 +16784,7 @@ function Start-Run($Queue, [switch]$Retry) {
     # Fin du panier : pas de fenêtre à valider, le bilan s'affiche en tête du contrôle du poste (fait, erreurs avec
     # raison et solution, bouton « Relancer les erreurs », redémarrage). Seuls les enchaînements sans surveillance
     # (passages des mises à jour, démarrage) gardent un court message qui se ferme seul avant la suite.
-    Update-Alerts
+    # Alertes déjà recalculées juste au-dessus (après la détection des logiciels) : pas de second calcul.
     if ($script:LoopRound -gt 0 -or $script:StartupMode) {
         $next = if ($script:StartupMode) { 'le démarrage continue' } else { "mises à jour · passage $($script:LoopRound) sur $UpdateLoopMax terminé : l'outil vérifie s'il en reste" }
         Show-XMessage "$summary`n`nLe bilan est dans le contrôle du poste ; $next." 'XPhare' 'OK' $(if ($errors) { 'Warning' } else { 'Information' }) -Countdown 20 | Out-Null
@@ -19535,6 +19553,16 @@ function Invoke-SelfTest {
             if ((Test-ToolUpdateBytes $cases[0][1] '' '2099.01.01.2' '') -notmatch 'différent') { throw 'mode transitoire : numéro différent accepté' }
         }
         finally { $k.Dispose(); $other.Dispose() }
+    }
+    & $step 'Fluidité : logiciels installés lus vite et à l''identique, suivi sans tout redessiner' {
+        $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
+        $old = @(Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object DisplayName | ForEach-Object { "$($_.PSChildName)|$($_.DisplayName)|$($_.DisplayVersion)|$([int]($_.SystemComponent -eq 1))" } | Sort-Object)
+        $new = @(Get-InstalledApps | ForEach-Object { "$($_.Key)|$($_.Name)|$($_.Version)|$([int]$_.System)" } | Sort-Object)
+        $diff = @(Compare-Object $old $new)
+        if ($diff.Count) { throw "lecture différente de l'ancienne ($($diff.Count) écart(s) : $(($diff | Select-Object -First 2 | ForEach-Object InputObject) -join ' ; '))" }
+        $run = @{ History = @(); Active = @([pscustomobject]@{ Name = 'En cours'; StartedAt = (Get-Date).AddMinutes(-3) }); Queue = @() }
+        [void](New-DiagListCard $run)
+        if (@($run.ListTimes).Count -ne 1 -or "$($run.ListTimes[0].Run.Text)" -notmatch 'en cours') { throw 'durée en cours non retrouvée dans la liste' }
     }
     & $step 'Sécurité : Wi-Fi sans mot de passe, identifiants winget, session administrateur' {
         $s = New-DataBackupScript @() @('Wifi') 'C:\Temp\XPhare\essai'
@@ -23294,9 +23322,8 @@ function Update-DiagSection([string]$Key, [switch]$Keep) {
 
 # Règles d'alerte évaluées sur le poste : une ligne par règle déclenchée (Label, State, Detail).
 function Get-PosteAlerts {
-    $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
-            'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
-    $names = @(Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and $_.SystemComponent -ne 1 } | ForEach-Object { "$($_.DisplayName)".Trim() } | Sort-Object -Unique)
+    # Lecture rapide partagée (Get-InstalledApps) ; composants cachés de Windows exclus, comme avant.
+    $names = @(Get-InstalledApps | Where-Object { -not $_.System } | ForEach-Object { "$($_.Name)".Trim() } | Sort-Object -Unique)
     $services = $null
     foreach ($k in $AlertRules.Keys) {
         $msg, $level = $AlertRules[$k]
@@ -23798,7 +23825,12 @@ function New-DiagListCard($Run) {
         elseif ($h.Ok) { & $add '✓' '#3FB950' $h.Name "terminée · $d" $false }
         else { & $add '✕' '#FF6A60' $h.Name "erreur · $(("$($h.Text)" -replace '\s+', ' ').Trim())" $false }
     }
-    foreach ($a in @($Run.Active)) { & $add '●' '#4DA3FF' $a.Name "en cours · $(Format-Elapsed $a.StartedAt)" $true }
+    # Durées « en cours » gardées : la minuterie les met à jour sans redessiner toute la liste.
+    $Run.ListTimes = New-Object System.Collections.ArrayList
+    foreach ($a in @($Run.Active)) {
+        & $add '●' '#4DA3FF' $a.Name "en cours · $(Format-Elapsed $a.StartedAt)" $true
+        [void]$Run.ListTimes.Add(@{ Run = @($lines.Children[$lines.Children.Count - 1].Inlines)[-1]; Item = $a })
+    }
     # En attente : bouton « Retirer » (la tâche n'est pas lancée).
     $i = 0
     foreach ($q in @($Run.Queue)) {
@@ -23896,7 +23928,9 @@ $FollowTimer.Interval = [TimeSpan]::FromSeconds(1)
 $FollowTimer.Add_Tick({
     if (-not $script:FollowRun) { return }
     foreach ($it in @($script:FollowRun.Active)) { if ($it.FollowCard) { Update-FollowEta $it } }
-    if ((++$script:FollowTicks % 5) -eq 0) { Update-FollowHead; if ($script:FollowRun.Diag -and @($script:FollowRun.Active).Count) { Update-FollowPanel } }
+    # Liste des corrections : seulement les durées en cours (la liste est redessinée à chaque fin de tâche).
+    if ($script:FollowRun.Diag) { foreach ($x in @($script:FollowRun.ListTimes)) { if ($x.Run) { $x.Run.Text = "   en cours · $(Format-Elapsed $x.Item.StartedAt)" } } }
+    if ((++$script:FollowTicks % 5) -eq 0) { Update-FollowHead }
 })
 
 function Start-FollowPanel($Run) {

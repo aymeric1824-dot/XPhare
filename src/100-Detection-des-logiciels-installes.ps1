@@ -1,13 +1,31 @@
 ﻿#region Détection des logiciels installés
 function ConvertTo-Norm([string]$s) { $s.ToLower() -replace '[^a-z0-9]', '' }
 
+# Lecture directe du registre (Get-ItemProperty : 0,5 à 0,8 s, appelé avant et après chaque installateur, en fin de
+# panier et pour les alertes ; ici quelques dizaines de millisecondes). System : composant caché de Windows.
 function Get-InstalledApps {
-    $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
-            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
-            'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
-    @(Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object DisplayName | ForEach-Object {
-        [pscustomobject]@{ Name = $_.DisplayName; Key = $_.PSChildName; Norm = ConvertTo-Norm $_.DisplayName; Version = "$($_.DisplayVersion)" }
-    })
+    $roots = @(@([Microsoft.Win32.Registry]::LocalMachine, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'),
+               @([Microsoft.Win32.Registry]::LocalMachine, 'SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'),
+               @([Microsoft.Win32.Registry]::CurrentUser, 'Software\Microsoft\Windows\CurrentVersion\Uninstall'))
+    $list = New-Object System.Collections.ArrayList
+    foreach ($r in $roots) {
+        $base = try { $r[0].OpenSubKey($r[1]) } catch { $null }
+        if (-not $base) { continue }
+        try {
+            foreach ($sub in $base.GetSubKeyNames()) {
+                $k = try { $base.OpenSubKey($sub) } catch { $null }
+                if (-not $k) { continue }
+                try {
+                    $name = "$($k.GetValue('DisplayName'))"
+                    if (-not $name) { continue }
+                    [void]$list.Add([pscustomobject]@{ Name = $name; Key = $sub; Norm = ConvertTo-Norm $name; Version = "$($k.GetValue('DisplayVersion'))"; System = "$($k.GetValue('SystemComponent'))" -eq '1' })
+                }
+                finally { $k.Close() }
+            }
+        }
+        finally { $base.Close() }
+    }
+    $list.ToArray()
 }
 
 function Get-NameTokens([string]$s) {

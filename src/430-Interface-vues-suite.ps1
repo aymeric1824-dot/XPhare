@@ -449,9 +449,8 @@ function Update-DiagSection([string]$Key, [switch]$Keep) {
 
 # Règles d'alerte évaluées sur le poste : une ligne par règle déclenchée (Label, State, Detail).
 function Get-PosteAlerts {
-    $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
-            'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
-    $names = @(Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and $_.SystemComponent -ne 1 } | ForEach-Object { "$($_.DisplayName)".Trim() } | Sort-Object -Unique)
+    # Lecture rapide partagée (Get-InstalledApps) ; composants cachés de Windows exclus, comme avant.
+    $names = @(Get-InstalledApps | Where-Object { -not $_.System } | ForEach-Object { "$($_.Name)".Trim() } | Sort-Object -Unique)
     $services = $null
     foreach ($k in $AlertRules.Keys) {
         $msg, $level = $AlertRules[$k]

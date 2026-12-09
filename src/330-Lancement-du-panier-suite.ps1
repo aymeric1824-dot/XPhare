@@ -126,7 +126,7 @@ function Start-Run($Queue, [switch]$Retry) {
     # Fin du panier : pas de fenêtre à valider, le bilan s'affiche en tête du contrôle du poste (fait, erreurs avec
     # raison et solution, bouton « Relancer les erreurs », redémarrage). Seuls les enchaînements sans surveillance
     # (passages des mises à jour, démarrage) gardent un court message qui se ferme seul avant la suite.
-    Update-Alerts
+    # Alertes déjà recalculées juste au-dessus (après la détection des logiciels) : pas de second calcul.
     if ($script:LoopRound -gt 0 -or $script:StartupMode) {
         $next = if ($script:StartupMode) { 'le démarrage continue' } else { "mises à jour · passage $($script:LoopRound) sur $UpdateLoopMax terminé : l'outil vérifie s'il en reste" }
         Show-XMessage "$summary`n`nLe bilan est dans le contrôle du poste ; $next." 'XPhare' 'OK' $(if ($errors) { 'Warning' } else { 'Information' }) -Countdown 20 | Out-Null
