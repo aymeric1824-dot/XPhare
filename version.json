@@ -1,8 +1,8 @@
 {
-    "version":  "2026.12.11",
+    "version":  "2026.12.11.2",
     "fichier":  "XPhare.ps1",
-    "sha256":  "B6BC0F0DE282F6477BEEE01790438DE0518793B559FEB8BFFB04C13341886547",
+    "sha256":  "0FC7D4882672CC18CB0D143C842E6C931B6B76C759651324D4C5E42F0E990AA8",
     "date":  "2026-12-11",
     "signe":  false,
-    "notes":  "Corrections : HP Image Assistant copié depuis la clé n\u0027est plus refusé à tort ; éditeur des fichiers téléchargés contrôlé par son nom exact ; petit nettoyage de disque qui n\u0027affiche plus un faux échec ; prévision « disque plein » à partir de la place libre actuelle ; message de la fiche Mes cours qui dit où elle est vraiment"
+    "notes":  "Corrections : sur un poste ou un serveur à plusieurs sessions, XPhare ne ferme plus les programmes des autres utilisateurs (mémoire, navigateurs, Teams, Explorateur) ; Corbeille vidée pour tous les comptes ; reprise et profils protégés d\u0027une coupure pendant l\u0027écriture"
 }

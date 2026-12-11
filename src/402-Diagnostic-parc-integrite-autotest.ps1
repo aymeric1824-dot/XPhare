@@ -390,6 +390,30 @@ function Invoke-SelfTest {
         }
         if ((Get-FicheToast @() @('E:\F')).Kind -ne 'err' -or (Get-FicheToast @('C:\F\a.txt') @('E:\F')).Kind -ne 'warn' -or (Get-FicheToast @('C:\F\a.txt', 'E:\F\a.txt') @('E:\F')).Kind -ne 'ok') { throw 'message de la fiche inexact' }
     }
+    & $step 'Programmes d''une seule session, fichiers d''état sans demi-écriture' {
+        $me = [Diagnostics.Process]::GetCurrentProcess().SessionId
+        $mine = @(Get-SessionProcess powershell)
+        if (-not @($mine | Where-Object Id -eq $PID).Count) { throw 'processus de l''outil absent de la liste' }
+        if (@($mine | Where-Object SessionId -ne $me).Count) { throw 'processus d''une autre session dans la liste' }
+        if ($me -ne 0 -and @(Get-SessionProcess services, lsass).Count) { throw 'processus des services de Windows dans la liste' }
+        if (@(Get-SessionProcess xphare_inexistant).Count) { throw 'programme inexistant trouvé' }
+        $tmp = Join-Path $env:TEMP ('XPhare_etat_' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $tmp | Out-Null
+        try {
+            $f = Join-Path $tmp 'a.json'
+            foreach ($t in '{"a":"é1"}', '{"a":"é2 plus long"}', '{}') { Write-StateFile $f $t; if ([IO.File]::ReadAllText($f) -cne $t) { throw "contenu inattendu après écriture de $t" } }
+            if ([IO.File]::ReadAllBytes($f)[0] -ne 0x7B) { throw 'marque d''encodage en trop' }
+            # Fichier tenu par un autre programme : l'erreur remonte, l'ancien contenu reste, rien ne traîne à côté.
+            $lock = [IO.File]::Open($f, 'Open', 'Read', 'None'); $failed = $false
+            try { Write-StateFile $f '{"b":1}' } catch { $failed = $true } finally { $lock.Dispose() }
+            if (-not $failed -or [IO.File]::ReadAllText($f) -cne '{}') { throw 'écriture refusée non signalée' }
+            if (@(Get-ChildItem -LiteralPath $tmp).Count -ne 1) { throw 'fichier provisoire oublié' }
+        }
+        finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+        $err = $null; [void][Management.Automation.Language.Parser]::ParseInput($DiskCleanBinScript, [ref]$null, [ref]$err)
+        if (@($err).Count) { throw "script de la Corbeille invalide : $($err[0].Message)" }
+        if ($DiskCleanBinScript -notmatch 'SystemDrive\\`\$Recycle\.Bin') { throw 'chemin de la Corbeille inattendu' }
+    }
     & $step 'Fiche : infos du poste lues à côté, identiques à la lecture directe' {
         $bg = Invoke-InBackground -Functions 'Get-PosteInfo', 'Get-BitLockerState' -Variables @{ IsAdmin = $IsAdmin } -Script { Get-PosteInfo }
         if ($bg -isnot [Collections.Specialized.OrderedDictionary]) { throw "résultat inattendu ($(if ($bg) { $bg.GetType().Name } else { 'vide' }))" }

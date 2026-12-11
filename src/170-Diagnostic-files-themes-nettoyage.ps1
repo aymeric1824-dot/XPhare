@@ -394,6 +394,10 @@ function Get-CleanupVerdict([double]$Gain, [double]$Expected) {
     @{ Ok = $true; Text = "$(& $size $Gain) libérés" }
 }
 
+$DiskCleanBinScript = @'
+foreach ($bin in Get-ChildItem -LiteralPath "$env:SystemDrive\`$Recycle.Bin" -Force -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^S-1-(5-21|12-1)-[\d-]+$' }) { & cmd.exe /d /c "rd /s /q `"$($bin.FullName)`" >nul 2>&1" }
+'@
+
 function Invoke-DiskCleanup {
     $items = @(Invoke-InBackground -Functions 'Get-DiskItems', 'Get-FolderSize' -Variables @{} -Script { Get-DiskItems } | Where-Object { $_.Cleanable -and $_.Size -gt 10MB } | Sort-Object Size -Descending)
     if (-not $items.Count) { return 'Rien à nettoyer' }
@@ -416,12 +420,14 @@ function Invoke-DiskCleanup {
             'WuCache'     { "Stop-Service wuauserv, bits -Force -ErrorAction SilentlyContinue"; & $empty $i.Paths[0]; "Start-Service wuauserv -ErrorAction SilentlyContinue" }
             'Dumps'       { foreach ($p in $i.Paths) { "Remove-Item -LiteralPath $(ConvertTo-PsLiteral $p) -Recurse -Force -ErrorAction SilentlyContinue" } }
             'DeliveryOpt' { 'Delete-DeliveryOptimizationCache -Force -ErrorAction SilentlyContinue' }
-            'RecycleBin'  { 'Clear-RecycleBin -DriveLetter $env:SystemDrive[0] -Force -ErrorAction SilentlyContinue' }
+            # Clear-RecycleBin ne vide que celle du compte qui l'exécute (souvent l'administrateur, pas l'utilisateur) :
+            # dossier de chaque compte retiré, Windows le recrée. « rd » ne suit pas les liens vers d'autres dossiers.
+            'RecycleBin'  { $DiskCleanBinScript }
             'Hiberfil'    { 'powercfg.exe /hibernate off' }
             default       { foreach ($p in $i.Paths) { & $empty $p } }
         }
     }
-    if ($sel.Key -contains 'Teams') { Get-Process ms-teams, Teams -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Seconds 2 }
+    if ($sel.Key -contains 'Teams') { Get-SessionProcess ms-teams, Teams | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2 }
     $before = (Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$env:SystemDrive'").FreeSpace
     Write-Log "Nettoyage : $(($sel | ForEach-Object Label) -join ', ')"
     $code = if ($IsAdmin) { try { $null = & ([scriptblock]::Create($lines -join "`r`n")); $script:ElevatedError = $null; 0 } catch { $script:ElevatedError = $_.Exception.Message; 1 } } else { Invoke-Elevated ($lines -join "`r`n") }

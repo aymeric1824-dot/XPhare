@@ -218,7 +218,7 @@ function Save-ResumeState([string[]]$Keys, [bool]$Check, [switch]$Running) {
                          AnswersId = $script:AnswersId; Startup = [bool]$script:StartupMode; Round = $script:StartupRound; Loop = [int]$script:LoopRound; Attempts = [int]$script:ResumeAttempts }
     try {
         New-Item -ItemType Directory -Path (Split-Path $ResumeFile) -Force -ErrorAction SilentlyContinue | Out-Null
-        [IO.File]::WriteAllText($ResumeFile, ($state | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+        Write-StateFile $ResumeFile ($state | ConvertTo-Json)
     }
     catch { $script:ResumeSaved = $false; Write-Log "Reprise non enregistrée : $($_.Exception.Message)" 'WARN'; Show-Toast 'Reprise non enregistrée : relancer l''outil à la main après le redémarrage' 'warn'; return }
     $script:ResumeSaved = $true
@@ -247,7 +247,7 @@ function Update-RunResume {
     $state = $script:RunResume
     if (-not $state) { return }
     $state.Items = @($script:CurrentQueue | Where-Object { $_.State -ne 'OK' -or (Test-UpdateToRedo $_) } | ForEach-Object { Get-ItemKey $_ }) + @($script:ResumeExtra)
-    try { [IO.File]::WriteAllText($ResumeFile, ($state | ConvertTo-Json), (New-Object Text.UTF8Encoding $false)) }
+    try { Write-StateFile $ResumeFile ($state | ConvertTo-Json) }
     catch { Write-Log "  Reprise non mise à jour : $($_.Exception.Message)" 'WARN' }
 }
 

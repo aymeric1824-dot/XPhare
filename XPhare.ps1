@@ -46,7 +46,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 #region Version publiée
 # Numéro de la version publiée sur GitHub (aaaa.mm.jj, puis .2, .3… pour une deuxième version le même jour).
 # Changé seulement par Publier.ps1, jamais à la main : il est comparé à celui du manifeste en ligne.
-$ReleaseVersion = '2026.12.11'
+$ReleaseVersion = '2026.12.11.2'
 # Manifeste de la dernière version publiée (numéro, fichier, empreinte SHA-256), écrit par Publier.ps1.
 # Le catalogue peut en donner un autre (Réglage;MiseAJour;https://…) ou couper la vérification (Réglage;MiseAJour;Non).
 $UpdateManifestUrl = 'https://raw.githubusercontent.com/aymeric1824-dot/XPhare/main/version.json'
@@ -1319,6 +1319,28 @@ function Send-FollowData($State) {
 
 # Avancement d'un élément vers le panneau « En cours » (dans une file : par message, cf. $LaneOverrides).
 function Send-Progress($Data) { if ($script:CurrentItem) { Set-ItemFollow $script:CurrentItem $Data } }
+
+# Programmes de la session ouverte seulement. En administrateur, Get-Process voit toutes les sessions (serveur Bureau à
+# distance, changement d'utilisateur) : fermer « chrome » ou « winword » par son nom les fermait chez tout le monde.
+function Get-SessionProcess([string[]]$Name) {
+    $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    Get-Process -Name $Name -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session }
+}
+
+# Fichier d'état écrit à côté, forcé sur le disque, puis mis en place d'un coup : une coupure ou un redémarrage pendant
+# l'écriture laisse l'ancien fichier entier, jamais un fichier à moitié écrit (reprise, profils, favoris).
+function Write-StateFile([string]$File, [string]$Text) {
+    $enc = New-Object Text.UTF8Encoding $false
+    $tmp = '{0}.{1}.tmp' -f $File, [guid]::NewGuid().ToString('N')
+    try {
+        $s = New-Object IO.FileStream($tmp, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+        try { $b = $enc.GetBytes($Text); $s.Write($b, 0, $b.Length); $s.Flush($true) } finally { $s.Dispose() }
+        if (Test-Path -LiteralPath $File) { [IO.File]::Replace($tmp, $File, [NullString]::Value) } else { [IO.File]::Move($tmp, $File) }
+    }
+    # Remplacement refusé (droits du dossier, fichier lu au même moment) : écriture directe, dont l'erreur remonte.
+    catch { [IO.File]::WriteAllText($File, $Text, $enc) }
+    finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue } }
+}
 
 # Arrêt d'une tâche demandé depuis sa carte « En cours » (partagé avec les files) : le processus en cours et ce
 # qu'il a lancé sont fermés de force, l'élément passe en erreur et le panier continue.
@@ -3431,7 +3453,9 @@ if (-not (Test-Path `$k)) { New-Item -Path `$k -Force | Out-Null }
 try {
     Set-ItemProperty `$k StartLayoutFile `$dst -Type ExpandString
     Set-ItemProperty `$k LockedStartLayout 1 -Type DWord
-    Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+    # Session ouverte seulement : sur un serveur, les bureaux des autres utilisateurs ne sont pas relancés.
+    `$me = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object { `$_.SessionId -eq `$me } | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 15
 }
 finally { Remove-ItemProperty `$k -Name LockedStartLayout, StartLayoutFile -ErrorAction SilentlyContinue }
@@ -3439,7 +3463,7 @@ finally { Remove-ItemProperty `$k -Name LockedStartLayout, StartLayoutFile -Erro
     Write-Log '  Application du modèle de barre des tâches (redémarrage de l''Explorateur)…'
     $code = Invoke-Elevated $cmdText
     # L'Explorateur redémarre normalement seul ; sinon on le relance dans la session.
-    if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }
+    if (-not (Get-SessionProcess explorer)) { Start-Process explorer.exe }
     if ($code -ne 0) { throw "Échec de l'application du modèle (code $code)" }
 }
 #endregion
@@ -3598,7 +3622,7 @@ function Set-StartMenu($Prep) {
         $bak = "$dst.xphare.bak"
         if ((Test-Path -LiteralPath $dst) -and -not (Test-Path -LiteralPath $bak)) { Copy-Item -LiteralPath $dst -Destination $bak }
         # Le menu Démarrer relit le fichier en redémarrant (il se relance seul).
-        Stop-Process -Name StartMenuExperienceHost -Force -ErrorAction SilentlyContinue
+        Get-SessionProcess StartMenuExperienceHost | Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Milliseconds 400
         New-Item -ItemType Directory -Path $StartHostDir -Force | Out-Null
         Copy-Item -LiteralPath $model -Destination $dst -Force
@@ -3839,7 +3863,7 @@ function Initialize-SystemChoices($Queue, [switch]$Keep) {
     $saved = if ($script:ResumeAnswersId) { Read-ResumeAnswers }
     # Favoris : Chrome doit être fermé au moment de l'import, en fin de panier. L'accord est demandé maintenant.
     $script:CloseChromeOk = [bool]($saved -and $saved.CloseChromeOk)
-    if (-not $script:CloseChromeOk -and @($Queue | Where-Object Type -eq 'Bookmarks').Count -and (Get-Process chrome -ErrorAction SilentlyContinue)) {
+    if (-not $script:CloseChromeOk -and @($Queue | Where-Object Type -eq 'Bookmarks').Count -and (Get-SessionProcess chrome)) {
         $answer = (Show-XMessage ("Google Chrome est ouvert. Il sera fermé automatiquement au moment d'importer les favoris, en fin de panier (les onglets se rouvrent au lancement suivant).`n`nOui : d'accord`nNon : annuler le lancement (fermer Chrome soi-même avant)") ('XPhare · Favoris') ('YesNo') ('Question'))
         if ($answer -ne 'Yes') { Write-Log 'Lancement annulé : Chrome ouvert.' 'WARN'; return $false }
         $script:CloseChromeOk = $true
@@ -10427,7 +10451,7 @@ $DiagFixes = [ordered]@{
     TeamsCache    = @{ Label = 'Vider le cache Teams'; Help = 'Ferme Teams et vide son cache. La connexion est conservée.'
                        Confirm = "Teams va être fermé, puis son cache vidé.`nLa connexion est conservée ; le lancement suivant est un peu plus long."
                        User = {
-                           Get-Process ms-teams, Teams -ErrorAction SilentlyContinue | Stop-Process -Force
+                           Get-SessionProcess ms-teams, Teams | Stop-Process -Force -ErrorAction SilentlyContinue
                            Start-Sleep -Seconds 2
                            foreach ($d in (Join-Path $env:LOCALAPPDATA 'Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams'), (Join-Path $env:APPDATA 'Microsoft\Teams')) {
                                if (Test-Path -LiteralPath $d) { Get-ChildItem -LiteralPath $d -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue }
@@ -10477,7 +10501,7 @@ foreach ($s in 'cryptsvc', 'bits', 'wuauserv') { Start-Service $s -ErrorAction S
     BrowserCache  = @{ Label = 'Vider le cache des navigateurs'; Help = 'Ferme Chrome et Edge, puis vide leur cache (pages, scripts, images). Mots de passe, favoris, historique et connexions sont gardés.'
                        Confirm = "Chrome et Edge vont être fermés, puis leur cache vidé.`nMots de passe, favoris, historique et connexions aux sites sont gardés."
                        User = {
-                           Get-Process chrome, msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+                           Get-SessionProcess chrome, msedge | Stop-Process -Force -ErrorAction SilentlyContinue
                            Start-Sleep -Seconds 2
                            $freed = 0
                            foreach ($root in (Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data'), (Join-Path $env:LOCALAPPDATA 'Microsoft\Edge\User Data')) {
@@ -10980,16 +11004,16 @@ function Invoke-MemoryFree {
     if (-not $sel.Count) { return 'Rien de coché' }
     $before = Get-FreeMemoryGB
     foreach ($h in $sel) {
-        foreach ($p in @(Get-Process -Name $h.Name -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero })) { try { [void]$p.CloseMainWindow() } catch { } }
+        foreach ($p in @(Get-SessionProcess $h.Name | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero })) { try { [void]$p.CloseMainWindow() } catch { } }
     }
     # Jusqu'à 10 s pour se fermer (fenêtre encore là : question du logiciel, on n'y touche pas).
     $until = (Get-Date).AddSeconds(10)
-    while ((Get-Date) -lt $until -and @($sel | Where-Object { @(Get-Process -Name $_.Name -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero }).Count }).Count) {
+    while ((Get-Date) -lt $until -and @($sel | Where-Object { @(Get-SessionProcess $_.Name | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero }).Count }).Count) {
         Update-UI; Start-Sleep -Milliseconds 250
     }
     $closed = @(); $kept = @()
     foreach ($h in $sel) {
-        $left = @(Get-Process -Name $h.Name -ErrorAction SilentlyContinue)
+        $left = @(Get-SessionProcess $h.Name)
         if (@($left | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero }).Count) { $kept += $h.Name; continue }
         $failed = $false
         foreach ($p in $left) { try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch { $failed = $true } }
@@ -13304,6 +13328,10 @@ function Get-CleanupVerdict([double]$Gain, [double]$Expected) {
     @{ Ok = $true; Text = "$(& $size $Gain) libérés" }
 }
 
+$DiskCleanBinScript = @'
+foreach ($bin in Get-ChildItem -LiteralPath "$env:SystemDrive\`$Recycle.Bin" -Force -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^S-1-(5-21|12-1)-[\d-]+$' }) { & cmd.exe /d /c "rd /s /q `"$($bin.FullName)`" >nul 2>&1" }
+'@
+
 function Invoke-DiskCleanup {
     $items = @(Invoke-InBackground -Functions 'Get-DiskItems', 'Get-FolderSize' -Variables @{} -Script { Get-DiskItems } | Where-Object { $_.Cleanable -and $_.Size -gt 10MB } | Sort-Object Size -Descending)
     if (-not $items.Count) { return 'Rien à nettoyer' }
@@ -13326,12 +13354,14 @@ function Invoke-DiskCleanup {
             'WuCache'     { "Stop-Service wuauserv, bits -Force -ErrorAction SilentlyContinue"; & $empty $i.Paths[0]; "Start-Service wuauserv -ErrorAction SilentlyContinue" }
             'Dumps'       { foreach ($p in $i.Paths) { "Remove-Item -LiteralPath $(ConvertTo-PsLiteral $p) -Recurse -Force -ErrorAction SilentlyContinue" } }
             'DeliveryOpt' { 'Delete-DeliveryOptimizationCache -Force -ErrorAction SilentlyContinue' }
-            'RecycleBin'  { 'Clear-RecycleBin -DriveLetter $env:SystemDrive[0] -Force -ErrorAction SilentlyContinue' }
+            # Clear-RecycleBin ne vide que celle du compte qui l'exécute (souvent l'administrateur, pas l'utilisateur) :
+            # dossier de chaque compte retiré, Windows le recrée. « rd » ne suit pas les liens vers d'autres dossiers.
+            'RecycleBin'  { $DiskCleanBinScript }
             'Hiberfil'    { 'powercfg.exe /hibernate off' }
             default       { foreach ($p in $i.Paths) { & $empty $p } }
         }
     }
-    if ($sel.Key -contains 'Teams') { Get-Process ms-teams, Teams -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Seconds 2 }
+    if ($sel.Key -contains 'Teams') { Get-SessionProcess ms-teams, Teams | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2 }
     $before = (Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$env:SystemDrive'").FreeSpace
     Write-Log "Nettoyage : $(($sel | ForEach-Object Label) -join ', ')"
     $code = if ($IsAdmin) { try { $null = & ([scriptblock]::Create($lines -join "`r`n")); $script:ElevatedError = $null; 0 } catch { $script:ElevatedError = $_.Exception.Message; 1 } } else { Invoke-Elevated ($lines -join "`r`n") }
@@ -14808,11 +14838,11 @@ function Get-BookmarkStats($Node, $Stats) {
 function Install-ChromeBookmarks([string]$HtmlPath) {
     # Pas de question en cours de panier (le technicien peut être absent) : fermeture acceptée au lancement,
     # sinon (Chrome ouvert depuis) l'import est reporté et l'élément peut être relancé (Réessayer).
-    $chrome = Get-Process chrome -ErrorAction SilentlyContinue
+    $chrome = Get-SessionProcess chrome
     if ($chrome) {
         if (-not $script:CloseChromeOk) { throw 'Chrome a été ouvert pendant le panier : favoris non importés, fermer Chrome puis « Réessayer »' }
         Write-Log '  Fermeture de Chrome pour importer les favoris (accepté au lancement).'
-        $chrome | Stop-Process -Force
+        $chrome | Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Seconds 2
     }
     $items = Read-BookmarksHtml $HtmlPath
@@ -14873,7 +14903,7 @@ function Import-BookmarksToProfile([string]$ProfileDir, $Items) {
             [IO.File]::WriteAllText($prefs, '{"bookmark_bar":{"show_on_all_tabs":true}}', (New-Object Text.UTF8Encoding $false))
         }
     }
-    [IO.File]::WriteAllText($file, ($data | ConvertTo-Json -Depth 50), (New-Object Text.UTF8Encoding $false))
+    Write-StateFile $file ($data | ConvertTo-Json -Depth 50)
     $added
 }
 
@@ -15185,7 +15215,7 @@ function Save-ResumeState([string[]]$Keys, [bool]$Check, [switch]$Running) {
                          AnswersId = $script:AnswersId; Startup = [bool]$script:StartupMode; Round = $script:StartupRound; Loop = [int]$script:LoopRound; Attempts = [int]$script:ResumeAttempts }
     try {
         New-Item -ItemType Directory -Path (Split-Path $ResumeFile) -Force -ErrorAction SilentlyContinue | Out-Null
-        [IO.File]::WriteAllText($ResumeFile, ($state | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+        Write-StateFile $ResumeFile ($state | ConvertTo-Json)
     }
     catch { $script:ResumeSaved = $false; Write-Log "Reprise non enregistrée : $($_.Exception.Message)" 'WARN'; Show-Toast 'Reprise non enregistrée : relancer l''outil à la main après le redémarrage' 'warn'; return }
     $script:ResumeSaved = $true
@@ -15214,7 +15244,7 @@ function Update-RunResume {
     $state = $script:RunResume
     if (-not $state) { return }
     $state.Items = @($script:CurrentQueue | Where-Object { $_.State -ne 'OK' -or (Test-UpdateToRedo $_) } | ForEach-Object { Get-ItemKey $_ }) + @($script:ResumeExtra)
-    try { [IO.File]::WriteAllText($ResumeFile, ($state | ConvertTo-Json), (New-Object Text.UTF8Encoding $false)) }
+    try { Write-StateFile $ResumeFile ($state | ConvertTo-Json) }
     catch { Write-Log "  Reprise non mise à jour : $($_.Exception.Message)" 'WARN' }
 }
 
@@ -15365,7 +15395,7 @@ function Save-ProfileBasket([string]$File, [string]$Label) {
     if (-not $queue.Count) { Show-Toast 'Le panier est vide' 'warn'; return }
     $state = [ordered]@{ Created = (Get-Date).ToString('o'); By = "$env:USERDOMAIN\$env:USERNAME"; Items = @($queue | ForEach-Object { Get-ItemKey $_ }) }
     $done = if ($Label -eq 'Session') { 'enregistrée' } else { 'enregistré' }
-    try { [IO.File]::WriteAllText($File, ($state | ConvertTo-Json), (New-Object Text.UTF8Encoding $false)) }
+    try { Write-StateFile $File ($state | ConvertTo-Json) }
     catch { Write-Log "$Label non $done : $($_.Exception.Message)" 'ERROR'; Show-Toast "Dossier en lecture seule : $($Label.ToLower()) non $done" 'err'; return }
     Write-Log "$Label $done : $($queue.Count) élément(s) dans $File"
     Show-Toast "$Label $done · $($queue.Count) élément(s)" 'ok'
@@ -19614,6 +19644,30 @@ function Invoke-SelfTest {
             if ($s -notmatch 'function Test-SignedBy') { throw 'contrôle d''éditeur absent d''un script administrateur' }
         }
         if ((Get-FicheToast @() @('E:\F')).Kind -ne 'err' -or (Get-FicheToast @('C:\F\a.txt') @('E:\F')).Kind -ne 'warn' -or (Get-FicheToast @('C:\F\a.txt', 'E:\F\a.txt') @('E:\F')).Kind -ne 'ok') { throw 'message de la fiche inexact' }
+    }
+    & $step 'Programmes d''une seule session, fichiers d''état sans demi-écriture' {
+        $me = [Diagnostics.Process]::GetCurrentProcess().SessionId
+        $mine = @(Get-SessionProcess powershell)
+        if (-not @($mine | Where-Object Id -eq $PID).Count) { throw 'processus de l''outil absent de la liste' }
+        if (@($mine | Where-Object SessionId -ne $me).Count) { throw 'processus d''une autre session dans la liste' }
+        if ($me -ne 0 -and @(Get-SessionProcess services, lsass).Count) { throw 'processus des services de Windows dans la liste' }
+        if (@(Get-SessionProcess xphare_inexistant).Count) { throw 'programme inexistant trouvé' }
+        $tmp = Join-Path $env:TEMP ('XPhare_etat_' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $tmp | Out-Null
+        try {
+            $f = Join-Path $tmp 'a.json'
+            foreach ($t in '{"a":"é1"}', '{"a":"é2 plus long"}', '{}') { Write-StateFile $f $t; if ([IO.File]::ReadAllText($f) -cne $t) { throw "contenu inattendu après écriture de $t" } }
+            if ([IO.File]::ReadAllBytes($f)[0] -ne 0x7B) { throw 'marque d''encodage en trop' }
+            # Fichier tenu par un autre programme : l'erreur remonte, l'ancien contenu reste, rien ne traîne à côté.
+            $lock = [IO.File]::Open($f, 'Open', 'Read', 'None'); $failed = $false
+            try { Write-StateFile $f '{"b":1}' } catch { $failed = $true } finally { $lock.Dispose() }
+            if (-not $failed -or [IO.File]::ReadAllText($f) -cne '{}') { throw 'écriture refusée non signalée' }
+            if (@(Get-ChildItem -LiteralPath $tmp).Count -ne 1) { throw 'fichier provisoire oublié' }
+        }
+        finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+        $err = $null; [void][Management.Automation.Language.Parser]::ParseInput($DiskCleanBinScript, [ref]$null, [ref]$err)
+        if (@($err).Count) { throw "script de la Corbeille invalide : $($err[0].Message)" }
+        if ($DiskCleanBinScript -notmatch 'SystemDrive\\`\$Recycle\.Bin') { throw 'chemin de la Corbeille inattendu' }
     }
     & $step 'Fiche : infos du poste lues à côté, identiques à la lecture directe' {
         $bg = Invoke-InBackground -Functions 'Get-PosteInfo', 'Get-BitLockerState' -Variables @{ IsAdmin = $IsAdmin } -Script { Get-PosteInfo }

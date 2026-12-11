@@ -111,11 +111,11 @@ function Get-BookmarkStats($Node, $Stats) {
 function Install-ChromeBookmarks([string]$HtmlPath) {
     # Pas de question en cours de panier (le technicien peut être absent) : fermeture acceptée au lancement,
     # sinon (Chrome ouvert depuis) l'import est reporté et l'élément peut être relancé (Réessayer).
-    $chrome = Get-Process chrome -ErrorAction SilentlyContinue
+    $chrome = Get-SessionProcess chrome
     if ($chrome) {
         if (-not $script:CloseChromeOk) { throw 'Chrome a été ouvert pendant le panier : favoris non importés, fermer Chrome puis « Réessayer »' }
         Write-Log '  Fermeture de Chrome pour importer les favoris (accepté au lancement).'
-        $chrome | Stop-Process -Force
+        $chrome | Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Seconds 2
     }
     $items = Read-BookmarksHtml $HtmlPath
@@ -176,7 +176,7 @@ function Import-BookmarksToProfile([string]$ProfileDir, $Items) {
             [IO.File]::WriteAllText($prefs, '{"bookmark_bar":{"show_on_all_tabs":true}}', (New-Object Text.UTF8Encoding $false))
         }
     }
-    [IO.File]::WriteAllText($file, ($data | ConvertTo-Json -Depth 50), (New-Object Text.UTF8Encoding $false))
+    Write-StateFile $file ($data | ConvertTo-Json -Depth 50)
     $added
 }
 

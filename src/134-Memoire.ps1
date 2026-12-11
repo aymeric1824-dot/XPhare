@@ -42,16 +42,16 @@ function Invoke-MemoryFree {
     if (-not $sel.Count) { return 'Rien de coché' }
     $before = Get-FreeMemoryGB
     foreach ($h in $sel) {
-        foreach ($p in @(Get-Process -Name $h.Name -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero })) { try { [void]$p.CloseMainWindow() } catch { } }
+        foreach ($p in @(Get-SessionProcess $h.Name | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero })) { try { [void]$p.CloseMainWindow() } catch { } }
     }
     # Jusqu'à 10 s pour se fermer (fenêtre encore là : question du logiciel, on n'y touche pas).
     $until = (Get-Date).AddSeconds(10)
-    while ((Get-Date) -lt $until -and @($sel | Where-Object { @(Get-Process -Name $_.Name -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero }).Count }).Count) {
+    while ((Get-Date) -lt $until -and @($sel | Where-Object { @(Get-SessionProcess $_.Name | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero }).Count }).Count) {
         Update-UI; Start-Sleep -Milliseconds 250
     }
     $closed = @(); $kept = @()
     foreach ($h in $sel) {
-        $left = @(Get-Process -Name $h.Name -ErrorAction SilentlyContinue)
+        $left = @(Get-SessionProcess $h.Name)
         if (@($left | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero }).Count) { $kept += $h.Name; continue }
         $failed = $false
         foreach ($p in $left) { try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch { $failed = $true } }

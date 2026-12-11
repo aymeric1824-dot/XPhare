@@ -196,7 +196,7 @@ $DiagFixes = [ordered]@{
     TeamsCache    = @{ Label = 'Vider le cache Teams'; Help = 'Ferme Teams et vide son cache. La connexion est conservée.'
                        Confirm = "Teams va être fermé, puis son cache vidé.`nLa connexion est conservée ; le lancement suivant est un peu plus long."
                        User = {
-                           Get-Process ms-teams, Teams -ErrorAction SilentlyContinue | Stop-Process -Force
+                           Get-SessionProcess ms-teams, Teams | Stop-Process -Force -ErrorAction SilentlyContinue
                            Start-Sleep -Seconds 2
                            foreach ($d in (Join-Path $env:LOCALAPPDATA 'Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams'), (Join-Path $env:APPDATA 'Microsoft\Teams')) {
                                if (Test-Path -LiteralPath $d) { Get-ChildItem -LiteralPath $d -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue }
@@ -246,7 +246,7 @@ foreach ($s in 'cryptsvc', 'bits', 'wuauserv') { Start-Service $s -ErrorAction S
     BrowserCache  = @{ Label = 'Vider le cache des navigateurs'; Help = 'Ferme Chrome et Edge, puis vide leur cache (pages, scripts, images). Mots de passe, favoris, historique et connexions sont gardés.'
                        Confirm = "Chrome et Edge vont être fermés, puis leur cache vidé.`nMots de passe, favoris, historique et connexions aux sites sont gardés."
                        User = {
-                           Get-Process chrome, msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+                           Get-SessionProcess chrome, msedge | Stop-Process -Force -ErrorAction SilentlyContinue
                            Start-Sleep -Seconds 2
                            $freed = 0
                            foreach ($root in (Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data'), (Join-Path $env:LOCALAPPDATA 'Microsoft\Edge\User Data')) {

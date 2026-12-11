@@ -17,7 +17,7 @@ function Save-ProfileBasket([string]$File, [string]$Label) {
     if (-not $queue.Count) { Show-Toast 'Le panier est vide' 'warn'; return }
     $state = [ordered]@{ Created = (Get-Date).ToString('o'); By = "$env:USERDOMAIN\$env:USERNAME"; Items = @($queue | ForEach-Object { Get-ItemKey $_ }) }
     $done = if ($Label -eq 'Session') { 'enregistrée' } else { 'enregistré' }
-    try { [IO.File]::WriteAllText($File, ($state | ConvertTo-Json), (New-Object Text.UTF8Encoding $false)) }
+    try { Write-StateFile $File ($state | ConvertTo-Json) }
     catch { Write-Log "$Label non $done : $($_.Exception.Message)" 'ERROR'; Show-Toast "Dossier en lecture seule : $($Label.ToLower()) non $done" 'err'; return }
     Write-Log "$Label $done : $($queue.Count) élément(s) dans $File"
     Show-Toast "$Label $done · $($queue.Count) élément(s)" 'ok'

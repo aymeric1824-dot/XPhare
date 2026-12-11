@@ -172,7 +172,9 @@ if (-not (Test-Path `$k)) { New-Item -Path `$k -Force | Out-Null }
 try {
     Set-ItemProperty `$k StartLayoutFile `$dst -Type ExpandString
     Set-ItemProperty `$k LockedStartLayout 1 -Type DWord
-    Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+    # Session ouverte seulement : sur un serveur, les bureaux des autres utilisateurs ne sont pas relancés.
+    `$me = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object { `$_.SessionId -eq `$me } | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 15
 }
 finally { Remove-ItemProperty `$k -Name LockedStartLayout, StartLayoutFile -ErrorAction SilentlyContinue }
@@ -180,7 +182,7 @@ finally { Remove-ItemProperty `$k -Name LockedStartLayout, StartLayoutFile -Erro
     Write-Log '  Application du modèle de barre des tâches (redémarrage de l''Explorateur)…'
     $code = Invoke-Elevated $cmdText
     # L'Explorateur redémarre normalement seul ; sinon on le relance dans la session.
-    if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }
+    if (-not (Get-SessionProcess explorer)) { Start-Process explorer.exe }
     if ($code -ne 0) { throw "Échec de l'application du modèle (code $code)" }
 }
 #endregion

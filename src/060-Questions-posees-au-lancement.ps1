@@ -8,7 +8,7 @@ function Initialize-SystemChoices($Queue, [switch]$Keep) {
     $saved = if ($script:ResumeAnswersId) { Read-ResumeAnswers }
     # Favoris : Chrome doit être fermé au moment de l'import, en fin de panier. L'accord est demandé maintenant.
     $script:CloseChromeOk = [bool]($saved -and $saved.CloseChromeOk)
-    if (-not $script:CloseChromeOk -and @($Queue | Where-Object Type -eq 'Bookmarks').Count -and (Get-Process chrome -ErrorAction SilentlyContinue)) {
+    if (-not $script:CloseChromeOk -and @($Queue | Where-Object Type -eq 'Bookmarks').Count -and (Get-SessionProcess chrome)) {
         $answer = (Show-XMessage ("Google Chrome est ouvert. Il sera fermé automatiquement au moment d'importer les favoris, en fin de panier (les onglets se rouvrent au lancement suivant).`n`nOui : d'accord`nNon : annuler le lancement (fermer Chrome soi-même avant)") ('XPhare · Favoris') ('YesNo') ('Question'))
         if ($answer -ne 'Yes') { Write-Log 'Lancement annulé : Chrome ouvert.' 'WARN'; return $false }
         $script:CloseChromeOk = $true

@@ -152,7 +152,7 @@ function Set-StartMenu($Prep) {
         $bak = "$dst.xphare.bak"
         if ((Test-Path -LiteralPath $dst) -and -not (Test-Path -LiteralPath $bak)) { Copy-Item -LiteralPath $dst -Destination $bak }
         # Le menu Démarrer relit le fichier en redémarrant (il se relance seul).
-        Stop-Process -Name StartMenuExperienceHost -Force -ErrorAction SilentlyContinue
+        Get-SessionProcess StartMenuExperienceHost | Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Milliseconds 400
         New-Item -ItemType Directory -Path $StartHostDir -Force | Out-Null
         Copy-Item -LiteralPath $model -Destination $dst -Force

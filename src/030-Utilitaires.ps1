@@ -451,6 +451,28 @@ function Send-FollowData($State) {
 # Avancement d'un élément vers le panneau « En cours » (dans une file : par message, cf. $LaneOverrides).
 function Send-Progress($Data) { if ($script:CurrentItem) { Set-ItemFollow $script:CurrentItem $Data } }
 
+# Programmes de la session ouverte seulement. En administrateur, Get-Process voit toutes les sessions (serveur Bureau à
+# distance, changement d'utilisateur) : fermer « chrome » ou « winword » par son nom les fermait chez tout le monde.
+function Get-SessionProcess([string[]]$Name) {
+    $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    Get-Process -Name $Name -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session }
+}
+
+# Fichier d'état écrit à côté, forcé sur le disque, puis mis en place d'un coup : une coupure ou un redémarrage pendant
+# l'écriture laisse l'ancien fichier entier, jamais un fichier à moitié écrit (reprise, profils, favoris).
+function Write-StateFile([string]$File, [string]$Text) {
+    $enc = New-Object Text.UTF8Encoding $false
+    $tmp = '{0}.{1}.tmp' -f $File, [guid]::NewGuid().ToString('N')
+    try {
+        $s = New-Object IO.FileStream($tmp, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+        try { $b = $enc.GetBytes($Text); $s.Write($b, 0, $b.Length); $s.Flush($true) } finally { $s.Dispose() }
+        if (Test-Path -LiteralPath $File) { [IO.File]::Replace($tmp, $File, [NullString]::Value) } else { [IO.File]::Move($tmp, $File) }
+    }
+    # Remplacement refusé (droits du dossier, fichier lu au même moment) : écriture directe, dont l'erreur remonte.
+    catch { [IO.File]::WriteAllText($File, $Text, $enc) }
+    finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue } }
+}
+
 # Arrêt d'une tâche demandé depuis sa carte « En cours » (partagé avec les files) : le processus en cours et ce
 # qu'il a lancé sont fermés de force, l'élément passe en erreur et le panier continue.
 $StopRequests = [hashtable]::Synchronized(@{})
