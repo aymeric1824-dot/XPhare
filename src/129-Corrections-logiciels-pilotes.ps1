@@ -155,7 +155,8 @@ if ($wg) {
 }
 if (-not $done -and $app.WindowsInstaller -eq 1 -and $app.PSChildName -match '^\{[0-9A-Fa-f-]+\}$') {
     Write-Host 'Réparation par Windows Installer…'
-    $p = Start-Process msiexec.exe "/fa $($app.PSChildName) /qn /norestart" -Wait -PassThru
+    $p = Start-Process msiexec.exe "/fa $($app.PSChildName) /qn /norestart" -PassThru; $null = $p.Handle
+    if (-not $p.WaitForExit(3600000)) { throw "Windows Installer n'a pas répondu après 1 h pour $($app.DisplayName) : redémarrer le poste puis relancer" }
     if ($p.ExitCode -in 0, 3010) { $done = $true; Write-Host 'Réparé.' } else { Write-Host "Windows Installer : code $($p.ExitCode)" }
 }
 # Réparation de l'éditeur (fenêtre affichée : le technicien choisit « Réparer »), au plus 20 min.
@@ -194,7 +195,11 @@ if (-not $userEntry -and $loc.Length -gt 3 -and $loc -notmatch '^[A-Za-z]:\\(Pro
 }
 $code = $null
 $guid = if ($app.WindowsInstaller -eq 1 -and $app.PSChildName -match '^\{[0-9A-Fa-f-]+\}$') { $app.PSChildName } elseif ("$($app.UninstallString)" -match '(?i)msiexec(\.exe)?"?\s.*?/[IX]\s*(\{[0-9A-F-]+\})') { $Matches[2] }
-if ($guid) { $p = Start-Process msiexec.exe "/x $guid /qn /norestart" -Wait -PassThru; $code = $p.ExitCode }
+if ($guid) {
+    $p = Start-Process msiexec.exe "/x $guid /qn /norestart" -PassThru; $null = $p.Handle
+    if (-not $p.WaitForExit(3600000)) { throw "Windows Installer n'a pas répondu après 1 h pour $($app.DisplayName) : redémarrer le poste puis relancer" }
+    $code = $p.ExitCode
+}
 else {
     $wg = Get-XWinget
     if ($wg) {

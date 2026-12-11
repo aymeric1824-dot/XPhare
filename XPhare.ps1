@@ -46,7 +46,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 #region Version publiée
 # Numéro de la version publiée sur GitHub (aaaa.mm.jj, puis .2, .3… pour une deuxième version le même jour).
 # Changé seulement par Publier.ps1, jamais à la main : il est comparé à celui du manifeste en ligne.
-$ReleaseVersion = '2026.12.11.2'
+$ReleaseVersion = '2026.12.11.3'
 # Manifeste de la dernière version publiée (numéro, fichier, empreinte SHA-256), écrit par Publier.ps1.
 # Le catalogue peut en donner un autre (Réglage;MiseAJour;https://…) ou couper la vérification (Réglage;MiseAJour;Non).
 $UpdateManifestUrl = 'https://raw.githubusercontent.com/aymeric1824-dot/XPhare/main/version.json'
@@ -944,7 +944,9 @@ function Wait-Ui([hashtable]$State, [scriptblock]$Until, [int]$Ms = 40) {
 
 # Lance un traitement long dans un espace d'exécution séparé et rend la main aussitôt : $OnDone (résultat, $State)
 # est appelé par la fenêtre à la fin. Pour une vue qui ne doit pas bloquer l'action qui l'a ouverte (clic).
-function Start-InBackground([string[]]$Functions, [hashtable]$Variables, [scriptblock]$Script, [scriptblock]$OnDone, [hashtable]$State) {
+# $MaxMinutes : au-delà, traitement abandonné ($OnDone reçoit $null) : un service de Windows bloqué (WMI, partage qui ne
+# répond plus) laissait sinon l'outil en attente jusqu'à sa fermeture. 0 = sans limite.
+function Start-InBackground([string[]]$Functions, [hashtable]$Variables, [scriptblock]$Script, [scriptblock]$OnDone, [hashtable]$State, [double]$MaxMinutes = 0) {
     $iss = [Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
     foreach ($f in $Functions) { $iss.Commands.Add((New-Object Management.Automation.Runspaces.SessionStateFunctionEntry $f, (Get-Item "function:$f").Definition)) }
     foreach ($k in $Variables.Keys) { $iss.Variables.Add((New-Object Management.Automation.Runspaces.SessionStateVariableEntry $k, $Variables[$k], '')) }
@@ -956,11 +958,20 @@ function Start-InBackground([string[]]$Functions, [hashtable]$Variables, [script
     [void]$ps.AddScript($Script.ToString())
     $tm = New-Object Windows.Threading.DispatcherTimer
     $tm.Interval = [TimeSpan]::FromMilliseconds(50)
-    $tm.Tag = @{ PS = $ps; RS = $rs; H = $ps.BeginInvoke(); OnDone = $OnDone; State = $State }
+    $tm.Tag = @{ PS = $ps; RS = $rs; H = $ps.BeginInvoke(); OnDone = $OnDone; State = $State; Max = $MaxMinutes
+                 Limit = $(if ($MaxMinutes) { (Get-Date).AddMinutes($MaxMinutes) } else { [datetime]::MaxValue }) }
     $tm.Add_Tick({
         param($s)
         $x = $s.Tag
-        if (-not $x.H.IsCompleted) { return }
+        if (-not $x.H.IsCompleted) {
+            if ((Get-Date) -lt $x.Limit) { return }
+            # Pas de Dispose : il attendrait la fin de l'appel bloqué, dans la fenêtre. Arrêt demandé, sans l'attendre.
+            $s.Stop()
+            [void]$x.PS.BeginStop($null, $null)
+            Write-Log "Traitement en arrière-plan abandonné : aucune réponse de Windows après $($x.Max) minutes." 'ERROR'
+            & $x.OnDone $null $x.State
+            return
+        }
         $s.Stop()
         $r = $null
         try { $r = $x.PS.EndInvoke($x.H) } catch { Write-Log "Traitement en arrière-plan interrompu : $($_.Exception.Message)" 'ERROR' }
@@ -972,7 +983,8 @@ function Start-InBackground([string[]]$Functions, [hashtable]$Variables, [script
 
 # Exécute un traitement long dans un espace d'exécution séparé, sans figer l'interface.
 # Les fonctions et variables nécessaires y sont copiées ; renvoie la sortie du script.
-function Invoke-InBackground([string[]]$Functions, [hashtable]$Variables, [scriptblock]$Script) {
+# $MaxMinutes : au-delà, traitement abandonné et erreur renvoyée (0 = sans limite).
+function Invoke-InBackground([string[]]$Functions, [hashtable]$Variables, [scriptblock]$Script, [double]$MaxMinutes = 0) {
     $iss = [Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
     foreach ($f in $Functions) { $iss.Commands.Add((New-Object Management.Automation.Runspaces.SessionStateFunctionEntry $f, (Get-Item "function:$f").Definition)) }
     foreach ($k in $Variables.Keys) { $iss.Variables.Add((New-Object Management.Automation.Runspaces.SessionStateVariableEntry $k, $Variables[$k], '')) }
@@ -982,15 +994,19 @@ function Invoke-InBackground([string[]]$Functions, [hashtable]$Variables, [scrip
     $ps = [powershell]::Create()
     $ps.Runspace = $rs
     [void]$ps.AddScript($Script.ToString())
+    $late = $false
     try {
         $h = $ps.BeginInvoke()
-        Wait-Ui -State @{ H = $h } -Until { param($st) $st.H.IsCompleted }
+        $limit = if ($MaxMinutes) { (Get-Date).AddMinutes($MaxMinutes) } else { [datetime]::MaxValue }
+        Wait-Ui -State @{ H = $h; Limit = $limit } -Until { param($st) $st.H.IsCompleted -or (Get-Date) -ge $st.Limit }
+        if (-not $h.IsCompleted) { $late = $true; throw "aucune réponse de Windows après $MaxMinutes minutes (service bloqué ?) : redémarrer le poste puis relancer" }
         $out = $ps.EndInvoke($h)
         $script:LastBackgroundErrors = $ps.Streams.Error.Count
         $script:LastBackgroundError = if ($ps.Streams.Error.Count) { "$($ps.Streams.Error[0])" } else { '' }
         $out
     }
-    finally { $ps.Dispose(); $rs.Dispose() }
+    # Abandonné : pas de Dispose (il attendrait la fin de l'appel bloqué), seulement l'arrêt demandé.
+    finally { if ($late) { [void]$ps.BeginStop($null, $null) } else { $ps.Dispose(); $rs.Dispose() } }
 }
 
 # Journal affiché : toutes les lignes sont gardées (5 000 dernières) ; le filtre (tout, alertes, erreurs, texte cherché)
@@ -1329,16 +1345,24 @@ function Get-SessionProcess([string[]]$Name) {
 
 # Fichier d'état écrit à côté, forcé sur le disque, puis mis en place d'un coup : une coupure ou un redémarrage pendant
 # l'écriture laisse l'ancien fichier entier, jamais un fichier à moitié écrit (reprise, profils, favoris).
-function Write-StateFile([string]$File, [string]$Text) {
-    $enc = New-Object Text.UTF8Encoding $false
+# -Bom : marque d'encodage en tête (fichiers CSV ouverts dans Excel).
+function Write-StateFile([string]$File, [string]$Text, [switch]$Bom) {
+    if ($Bom) { $Text = [char]0xFEFF + $Text }
+    Write-StateBytes $File (New-Object Text.UTF8Encoding $false).GetBytes($Text)
+}
+# Tableau CSV (séparateur « ; ») réécrit en entier : une clé retirée pendant l'écriture ne fait plus perdre l'historique.
+function Write-StateCsv([string]$File, $Rows) {
+    Write-StateFile $File ((@($Rows | ConvertTo-Csv -Delimiter ';' -NoTypeInformation) -join "`r`n") + "`r`n") -Bom
+}
+function Write-StateBytes([string]$File, [byte[]]$Bytes) {
     $tmp = '{0}.{1}.tmp' -f $File, [guid]::NewGuid().ToString('N')
     try {
         $s = New-Object IO.FileStream($tmp, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
-        try { $b = $enc.GetBytes($Text); $s.Write($b, 0, $b.Length); $s.Flush($true) } finally { $s.Dispose() }
+        try { $s.Write($Bytes, 0, $Bytes.Length); $s.Flush($true) } finally { $s.Dispose() }
         if (Test-Path -LiteralPath $File) { [IO.File]::Replace($tmp, $File, [NullString]::Value) } else { [IO.File]::Move($tmp, $File) }
     }
     # Remplacement refusé (droits du dossier, fichier lu au même moment) : écriture directe, dont l'erreur remonte.
-    catch { [IO.File]::WriteAllText($File, $Text, $enc) }
+    catch { [IO.File]::WriteAllBytes($File, $Bytes) }
     finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue } }
 }
 
@@ -4455,7 +4479,7 @@ New-Item -ItemType Directory -Path $(ConvertTo-PsLiteral $report) -Force | Out-N
 $launch
 `$c = `$p.ExitCode
 # Lenovo : tvsu.exe rend la main aussitôt, le travail continue dans tvsukernel.
-if ($(ConvertTo-PsLiteral $OemTool.Brand) -eq 'Lenovo') { Start-Sleep 10; while (Get-Process tvsukernel -ErrorAction SilentlyContinue) { Start-Sleep 5 } }
+if ($(ConvertTo-PsLiteral $OemTool.Brand) -eq 'Lenovo') { Start-Sleep 10; `$until = (Get-Date).AddHours(2); while ((Get-Process tvsukernel -ErrorAction SilentlyContinue) -and (Get-Date) -lt `$until) { Start-Sleep 5 } }
 Set-Content -LiteralPath $(ConvertTo-PsLiteral $result) -Value `$c
 "@ -Follow -Plan $plan
     $c = "$(Read-ResultFile $result)".Trim()
@@ -5870,7 +5894,7 @@ $AdminDirScript
 $SignerCheckScript
     `$f = Join-Path `$adm $(ConvertTo-PsLiteral $d.File)
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    Invoke-WebRequest -Uri $(ConvertTo-PsLiteral $d.Url) -OutFile `$f -UseBasicParsing
+    Invoke-WebRequest -Uri $(ConvertTo-PsLiteral $d.Url) -OutFile `$f -UseBasicParsing -TimeoutSec 60
     if (-not (Test-SignedBy `$f $(ConvertTo-PsLiteral $d.Signer))) { Remove-Item -LiteralPath `$f -Force; throw "Fichier téléchargé refusé : signature de l'éditeur absente ou invalide" }
     for (`$try = 0; `$try -lt 3; `$try++) {
         Wait-Msi
@@ -5986,7 +6010,7 @@ New-Item -ItemType Directory -Path `$dir -Force | Out-Null
 `$setup = Join-Path `$dir 'setup.exe'
 Write-Host ''; Write-Host '1/3  Outil de déploiement Office (Microsoft)' -ForegroundColor Yellow
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-Invoke-WebRequest -Uri $(ConvertTo-PsLiteral $OfficeSetupUrl) -OutFile `$setup -UseBasicParsing
+Invoke-WebRequest -Uri $(ConvertTo-PsLiteral $OfficeSetupUrl) -OutFile `$setup -UseBasicParsing -TimeoutSec 60
 if (-not (Test-SignedBy `$setup 'Microsoft Corporation')) { Remove-Item -LiteralPath `$setup -Force; throw "Outil Office refusé : signature Microsoft absente ou invalide" }
 Set-Content -LiteralPath (Join-Path `$dir 'config.xml') -Value $(ConvertTo-PsLiteral $xml) -Encoding UTF8
 Write-Host ''; Write-Host 'Téléchargement de Microsoft 365 (avant de retirer quoi que ce soit)' -ForegroundColor Yellow
@@ -6441,6 +6465,21 @@ function Get-ExpectedAntivirusState([string]$Pattern, [string[]]$Known, [string[
 # Comptes locaux : compte Invité actif, autres administrateurs locaux que l'utilisateur (à faire confirmer par le client).
 # Entrées : objets Name, Enabled, SID (Get-LocalUser) et noms des administrateurs locaux. PasswordRequired n'est pas
 # utilisé : Windows le laisse à Faux sur des comptes qui ont pourtant un mot de passe (faux positifs).
+# Administrateurs locaux du poste. Get-LocalGroupMember échoue dès qu'un membre est orphelin ou vient d'Entra ID : la
+# liste paraissait vide et le contrôle annonçait « rien d'anormal ». Lecture par ADSI dans ce cas. -Adsi : pour l'autotest.
+function Get-LocalAdminNames([switch]$Adsi) {
+    if (-not $Adsi) {
+        try { return @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop | Where-Object PrincipalSource -eq 'Local' | ForEach-Object Name) } catch { }
+    }
+    $name = (New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544').Translate([Security.Principal.NTAccount]).Value.Split('\')[-1]
+    $group = [ADSI]"WinNT://$env:COMPUTERNAME/$name,group"
+    @($group.Invoke('Members') | ForEach-Object {
+        $path = $_.GetType().InvokeMember('ADsPath', 'GetProperty', $null, $_, $null)
+        $class = $_.GetType().InvokeMember('Class', 'GetProperty', $null, $_, $null)
+        if ($class -eq 'User' -and $path -match "/$([regex]::Escape($env:COMPUTERNAME))/([^/]+)$") { $Matches[1] }
+    })
+}
+
 function Get-LocalAccountState($Users, [string[]]$Admins, [string]$Current) {
     $on = @($Users | Where-Object Enabled)
     $guest = @($on | Where-Object { $_.SID -like 'S-1-5-*-501' -or $_.Name -match '^(Invité|Guest)$' })
@@ -6540,7 +6579,7 @@ function Get-PosteChecks($LastRun) {
 
     try {
         $users = @(Get-LocalUser -ErrorAction Stop)
-        $admins = @(try { Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop | Where-Object PrincipalSource -eq 'Local' | ForEach-Object Name } catch { })
+        $admins = @(Get-LocalAdminNames)
         $acc = Get-LocalAccountState $users $admins $env:USERNAME
         & $add 'Comptes locaux' $acc.State $acc.Detail 'désactiver le compte Invité, et faire confirmer au client chaque administrateur (Gestion de l''ordinateur › Utilisateurs et groupes locaux)'
     }
@@ -6781,7 +6820,7 @@ $url = if ([Environment]::Is64BitOperatingSystem) { 'https://go.microsoft.com/fw
 $exe = Join-Path $adm 'msert.exe'
 Write-Host '1/3 Téléchargement de Microsoft Safety Scanner (200 Mo environ)…'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-Invoke-WebRequest -Uri $url -OutFile $exe -UseBasicParsing
+Invoke-WebRequest -Uri $url -OutFile $exe -UseBasicParsing -TimeoutSec 60
 if (-not (Test-SignedBy $exe 'Microsoft Corporation')) { Remove-Item -LiteralPath $exe -Force; throw 'Fichier téléchargé sans signature valide de Microsoft : supprimé, analyse annulée' }
 $log = Join-Path $env:SystemRoot 'debug\msert.log'
 Write-Host '2/3 Analyse et suppression des menaces (10 à 30 minutes, le poste reste utilisable)…'
@@ -7342,7 +7381,8 @@ if ($wg) {
 }
 if (-not $done -and $app.WindowsInstaller -eq 1 -and $app.PSChildName -match '^\{[0-9A-Fa-f-]+\}$') {
     Write-Host 'Réparation par Windows Installer…'
-    $p = Start-Process msiexec.exe "/fa $($app.PSChildName) /qn /norestart" -Wait -PassThru
+    $p = Start-Process msiexec.exe "/fa $($app.PSChildName) /qn /norestart" -PassThru; $null = $p.Handle
+    if (-not $p.WaitForExit(3600000)) { throw "Windows Installer n'a pas répondu après 1 h pour $($app.DisplayName) : redémarrer le poste puis relancer" }
     if ($p.ExitCode -in 0, 3010) { $done = $true; Write-Host 'Réparé.' } else { Write-Host "Windows Installer : code $($p.ExitCode)" }
 }
 # Réparation de l'éditeur (fenêtre affichée : le technicien choisit « Réparer »), au plus 20 min.
@@ -7381,7 +7421,11 @@ if (-not $userEntry -and $loc.Length -gt 3 -and $loc -notmatch '^[A-Za-z]:\\(Pro
 }
 $code = $null
 $guid = if ($app.WindowsInstaller -eq 1 -and $app.PSChildName -match '^\{[0-9A-Fa-f-]+\}$') { $app.PSChildName } elseif ("$($app.UninstallString)" -match '(?i)msiexec(\.exe)?"?\s.*?/[IX]\s*(\{[0-9A-F-]+\})') { $Matches[2] }
-if ($guid) { $p = Start-Process msiexec.exe "/x $guid /qn /norestart" -Wait -PassThru; $code = $p.ExitCode }
+if ($guid) {
+    $p = Start-Process msiexec.exe "/x $guid /qn /norestart" -PassThru; $null = $p.Handle
+    if (-not $p.WaitForExit(3600000)) { throw "Windows Installer n'a pas répondu après 1 h pour $($app.DisplayName) : redémarrer le poste puis relancer" }
+    $code = $p.ExitCode
+}
 else {
     $wg = Get-XWinget
     if ($wg) {
@@ -12269,7 +12313,7 @@ function Save-DiagHistory([string]$Key, $Rows) {
         # Au-delà de 2 Mo (des années de visites), seules les 8 000 dernières lignes sont gardées.
         if ((Get-Item -LiteralPath $DiagHistoryFile).Length -gt 2MB) {
             $keep = @(Get-Content -LiteralPath $DiagHistoryFile -Encoding UTF8)
-            Set-Content -LiteralPath $DiagHistoryFile -Value (@($keep[0]) + @($keep | Select-Object -Last 8000)) -Encoding UTF8
+            Write-StateFile $DiagHistoryFile (((@($keep[0]) + @($keep | Select-Object -Last 8000)) -join "`r`n") + "`r`n") -Bom
         }
     }
     catch { Write-Log "Historique du diagnostic non mis à jour : $($_.Exception.Message)" 'WARN' }
@@ -12279,7 +12323,7 @@ function Save-DiagHistory([string]$Key, $Rows) {
 function Get-DiagVisit([string]$Key) {
     if (-not (Test-Path -LiteralPath $DiagHistoryFile) -or -not (Test-TrustedFile $DiagHistoryFile)) { return }
     $limit = (Get-Date).AddHours(-12)
-    $old = @(Import-Csv -LiteralPath $DiagHistoryFile -Delimiter ';' -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_.Theme -eq $Key -and [datetime]$_.Date -lt $limit })
+    $old = @(Import-Csv -LiteralPath $DiagHistoryFile -Delimiter ';' -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_.Theme -eq $Key -and $_.Date -match '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$' -and [datetime]$_.Date -lt $limit })
     if (-not $old.Count) { return }
     $last = ($old | Sort-Object Date | Select-Object -Last 1).Date
     $map = @{}; foreach ($r in $old | Where-Object Date -eq $last) { $map[$r.Label] = $r.State }
@@ -13064,6 +13108,7 @@ function Add-DiagThemeRequest([string]$Key) {
     Update-DiagView ''
 }
 
+$DiagMaxMinutes = 30   # durée au-delà de laquelle l'analyse d'un thème est abandonnée (Windows ne répond plus)
 function Invoke-DiagTheme([string]$Key) {
     if (Test-RunBusy) { return }
     if ($script:DiagBusy) { Add-DiagThemeRequest $Key; return }
@@ -13077,7 +13122,7 @@ function Invoke-DiagTheme([string]$Key) {
         # Contrôles du catalogue rattachés à ce thème : évalués à la suite des analyses du thème.
         $checks = Get-ThemeCatalogChecks $Key
         $code = if ($Key -ne 'Catalog' -and $checks.Count) { "$($t.Fn); Get-DiagCatalog" } else { $t.Fn }
-        $rows = @(Invoke-InBackground -Functions (@($t.Fn, 'Get-MainIPv4') + $DiagHelpers + @($t.Needs | Where-Object { $_ }) | Sort-Object -Unique) -Variables @{ IsAdmin = $IsAdmin; IsServer = $IsServerDetected; NetServices = $NetServices; RootPath = $RootPath; KeyScanEnabled = $KeyScanEnabled; CatalogChecks = $checks } -Script ([scriptblock]::Create($code)) | ForEach-Object { $_ })
+        $rows = @(Invoke-InBackground -Functions (@($t.Fn, 'Get-MainIPv4') + $DiagHelpers + @($t.Needs | Where-Object { $_ }) | Sort-Object -Unique) -Variables @{ IsAdmin = $IsAdmin; IsServer = $IsServerDetected; NetServices = $NetServices; RootPath = $RootPath; KeyScanEnabled = $KeyScanEnabled; CatalogChecks = $checks } -Script ([scriptblock]::Create($code)) -MaxMinutes $(if ($t.Manual) { 0 } else { $DiagMaxMinutes }) | ForEach-Object { $_ })
         # Rien renvoyé alors que l'analyse a eu des erreurs : analyse incomplète, résultats précédents gardés.
         if (-not $rows.Count -and $script:LastBackgroundErrors -and $script:DiagResults.Contains($Key)) {
             throw "analyse incomplète ($($script:LastBackgroundErrors) erreur(s) : $($script:LastBackgroundError)) ; résultats précédents gardés"
@@ -15609,7 +15654,10 @@ function Get-FileSha256([string]$Path) {
     $k = "$Path|$($f.Length)|$($f.LastWriteTimeUtc.Ticks)"
     if (-not $script:HashCache.ContainsKey($k)) {
         $StatusText.Text = "Calcul de l'empreinte · $($f.Name)"
-        $script:HashCache[$k] = "$(Invoke-InBackground -Variables @{ P = $Path } -Script { (Get-FileHash -LiteralPath $P -Algorithm SHA256).Hash })"
+        $hash = "$(Invoke-InBackground -Variables @{ P = $Path } -Script { (Get-FileHash -LiteralPath $P -Algorithm SHA256).Hash })"
+        # Fichier illisible (verrouillé, clé retirée) : pas d'empreinte, et rien de retenu pour l'essai suivant.
+        if ($hash -notmatch '^[0-9A-F]{64}$') { Write-Log "  Empreinte illisible : $($f.Name)" 'WARN'; return '' }
+        $script:HashCache[$k] = $hash
     }
     $script:HashCache[$k]
 }
@@ -15620,12 +15668,14 @@ function Save-ValidatedHashes($Queue) {
     $files = @(Get-CheckableFiles $Queue)
     if (-not $files.Count) { Show-Toast 'Aucun installateur ni script dans le panier' 'info'; return }
     $m = Get-ValidatedHashes
+    $files = @($files | Where-Object { Get-FileSha256 $_.Path })   # fichier illisible : jamais validé sans empreinte
+    if (-not $files.Count) { Show-Toast 'Aucun fichier validé : empreintes illisibles (voir le journal)' 'err'; return }
     foreach ($it in $files) {
         $m[(Get-RelativeKey $it.Path)] = [pscustomobject]@{ Fichier = (Get-RelativeKey $it.Path); SHA256 = (Get-FileSha256 $it.Path); Taille = (Get-Item -LiteralPath $it.Path).Length
                                                             Valide = (Get-Date).ToString('dd/MM/yyyy HH:mm'); Par = "$env:USERDOMAIN\$env:USERNAME" }
     }
     try {
-        $m.Values | Sort-Object Fichier | Export-Csv -LiteralPath $HashFile -Delimiter ';' -Encoding UTF8 -NoTypeInformation -ErrorAction Stop
+        Write-StateCsv $HashFile @($m.Values | Sort-Object Fichier)
         Write-Log "Empreintes validées : $($files.Count) fichier(s) dans $HashFile"
         if ($script:RootWriters.Count) { Write-Log '  Attention : dossier modifiable par tous, le fichier d''empreintes aussi.' 'WARN' }
         Show-Toast "$($files.Count) fichier(s) validé(s)" 'ok'
@@ -15666,7 +15716,7 @@ function Confirm-Files($Queue) {
         }
         $e = $m[(Get-RelativeKey $it.Path)]
         if (-not $e) { continue }
-        if ((Get-FileSha256 $it.Path) -eq $e.SHA256) { $trusted += $it; Write-Log "  Empreinte conforme : $($it.Name) (validé le $($e.Valide))" }
+        if ($e.SHA256 -and (Get-FileSha256 $it.Path) -eq $e.SHA256) { $trusted += $it; Write-Log "  Empreinte conforme : $($it.Name) (validé le $($e.Valide))" }
         else { $changed += "•  $($it.Name)  (validé le $($e.Valide) par $($e.Par))"; $changedItems += $it }
     }
     if ($changed.Count) {
@@ -15710,6 +15760,7 @@ function Save-PosteSnapshot([switch]$Force) {
     # Un échec (droits, disque) ne doit jamais empêcher le panier de démarrer : seulement noté.
     try {
         $snap = Invoke-InBackground -Functions 'Get-PosteSnapshot' -Variables @{} -Script { Get-PosteSnapshot }
+        if (-not $snap -or -not @($snap.Apps).Count) { throw 'liste des logiciels illisible' }
         New-Item -ItemType Directory -Path (Split-Path $SnapshotFile) -Force -ErrorAction SilentlyContinue | Out-Null
         [IO.File]::WriteAllText($SnapshotFile, ($snap | ConvertTo-Json -Depth 4 -Compress), (New-Object Text.UTF8Encoding $false))
         Grant-SessionAccess $SnapshotFile
@@ -15727,10 +15778,13 @@ function Get-SnapshotChanges {
     $old = try { Get-Content -LiteralPath $SnapshotFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $null }
     if (-not $old) { return }
     $now = Invoke-InBackground -Functions 'Get-PosteSnapshot' -Variables @{} -Script { Get-PosteSnapshot }
+    if (-not $now) { Write-Log 'Changements depuis l''instantané non calculés : liste des logiciels illisible.' 'WARN'; return }
     $rows = @()
     foreach ($kind in @(@('Apps', 'Logiciels'), @('Store', 'Applications du Store'))) {
         $a = @{}; foreach ($x in @($old.($kind[0]))) { $a[$x.N] = $x.V }
         $b = @{}; foreach ($x in @($now.($kind[0]))) { $b[$x.N] = $x.V }
+        # Une des deux listes vide (lecture ratée d'un côté) : tout paraîtrait ajouté ou retiré.
+        if (-not $a.Count -or -not $b.Count) { continue }
         $added = @($b.Keys | Where-Object { -not $a.ContainsKey($_) } | Sort-Object)
         $removed = @($a.Keys | Where-Object { -not $b.ContainsKey($_) } | Sort-Object)
         $updated = @($b.Keys | Where-Object { $a.ContainsKey($_) -and $a[$_] -ne $b[$_] } | Sort-Object | ForEach-Object { "$_ ($($a[$_]) → $($b[$_]))" })
@@ -15761,8 +15815,7 @@ function Add-JournalEntry($Item, [string]$Text, [bool]$Failed) {
         # Journal d'une version précédente, sans les colonnes de durée : réécrit avec (Export-Csv -Append refuserait).
         if (-not $new -and (Get-Content -LiteralPath $JournalFile -TotalCount 1 -Encoding UTF8) -notmatch '"Debut"') {
             $old = @(Import-Csv -LiteralPath $JournalFile -Delimiter ';' -Encoding UTF8)
-            $old | Select-Object Date, Compte, Type, Element, Etat, Resultat, @{ n = 'Debut'; e = { '' } }, @{ n = 'Secondes'; e = { '' } } |
-                Export-Csv -LiteralPath $JournalFile -Delimiter ';' -Encoding UTF8 -NoTypeInformation -ErrorAction Stop
+            Write-StateCsv $JournalFile @($old | Select-Object Date, Compte, Type, Element, Etat, Resultat, @{ n = 'Debut'; e = { '' } }, @{ n = 'Secondes'; e = { '' } })
         }
         $end = Get-Date
         $start = $Item.StartedAt
@@ -15847,7 +15900,8 @@ function Get-RunEta($Run) {
 
 function Get-JournalEntries {
     if (-not (Test-Path -LiteralPath $JournalFile) -or -not (Test-TrustedFile $JournalFile)) { return }
-    @(Import-Csv -LiteralPath $JournalFile -Delimiter ';' -Encoding UTF8 -ErrorAction SilentlyContinue)
+    # Ligne abîmée (coupure pendant l'écriture) ignorée : sa date illisible arrêtait le rapport et le bilan.
+    @(Import-Csv -LiteralPath $JournalFile -Delimiter ';' -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_.Date -match '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$' })
 }
 
 #region Fiche d'intervention
@@ -18882,7 +18936,7 @@ $script:DiagHistoryCache = $null
 function Get-DiagHistoryRows {
     if ($null -eq $script:DiagHistoryCache) {
         $script:DiagHistoryCache = @(if ((Test-Path -LiteralPath $DiagHistoryFile) -and (Test-TrustedFile $DiagHistoryFile)) {
-            Import-Csv -LiteralPath $DiagHistoryFile -Delimiter ';' -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_.Date -match '^\d{4}-\d\d-\d\dT' } })
+            Import-Csv -LiteralPath $DiagHistoryFile -Delimiter ';' -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_.Date -match '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$' } })
     }
     $script:DiagHistoryCache
 }
@@ -19669,6 +19723,43 @@ function Invoke-SelfTest {
         if (@($err).Count) { throw "script de la Corbeille invalide : $($err[0].Message)" }
         if ($DiskCleanBinScript -notmatch 'SystemDrive\\`\$Recycle\.Bin') { throw 'chemin de la Corbeille inattendu' }
     }
+    & $step 'Attentes limitées, historique abîmé, administrateurs, fichiers CSV' {
+        $sw = [Diagnostics.Stopwatch]::StartNew(); $why = ''
+        try { $null = Invoke-InBackground -Script { Start-Sleep -Seconds 20 } -MaxMinutes 0.02 } catch { $why = $_.Exception.Message }
+        if ($why -notmatch 'aucune réponse' -or $sw.Elapsed.TotalSeconds -gt 8) { throw "traitement bloqué non abandonné ($why, $($sw.Elapsed.TotalSeconds) s)" }
+        if ("$(Invoke-InBackground -Script { 'fini' } -MaxMinutes 1)" -ne 'fini') { throw 'résultat perdu avec une durée limite' }
+        # Les deux lectures doivent voir les mêmes comptes locaux (ADSI voit en plus les comptes Microsoft).
+        $adsi = @(Get-LocalAdminNames -Adsi); if (-not $adsi.Count) { throw 'aucun administrateur lu par ADSI' }
+        foreach ($n in @(Get-LocalAdminNames)) { if ($adsi -notcontains ($n -split '\\')[-1]) { throw "administrateur absent de la lecture ADSI : $n" } }
+        foreach ($s in $AppRepairScript, $AppUninstallScript) {
+            $err = $null; [void][Management.Automation.Language.Parser]::ParseInput($s, [ref]$null, [ref]$err); if (@($err).Count) { throw "script logiciel invalide : $($err[0].Message)" }
+        }
+        $tmp = Join-Path $env:TEMP ('XPhare_csv_' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $tmp | Out-Null
+        $saved = @{ Hist = $DiagHistoryFile; Cache = $script:DiagHistoryCache; Journal = $JournalFile }
+        try {
+            $f = Join-Path $tmp 'a.csv'
+            Write-StateCsv $f @([pscustomobject]@{ Date = '2026-01-02T10:00:00'; Theme = 'T'; Label = 'Écran ; « test »'; State = 'warn'; Detail = "a`r`nb" })
+            if ([IO.File]::ReadAllBytes($f)[0] -ne 0xEF) { throw 'CSV sans marque d''encodage' }
+            $r = @(Import-Csv -LiteralPath $f -Delimiter ';' -Encoding UTF8)
+            if ($r.Count -ne 1 -or $r[0].Label -ne 'Écran ; « test »' -or $r[0].Detail -ne "a`r`nb" -or $r[0].Date -ne '2026-01-02T10:00:00') { throw 'CSV relu différent' }
+            # Fin de fichier abîmée (coupure de courant) : la ligne est ignorée, le reste est lu.
+            [IO.File]::AppendAllText($f, "`"2026-01-`0`0`0`";`"T`";`"x`"`r`n")
+            $script:DiagHistoryFile = $f; $script:DiagHistoryCache = $null; $script:JournalFile = $f
+            $v = Get-DiagVisit 'T'
+            if (-not $v -or $v.States['Écran ; « test »'] -ne 'warn') { throw 'visite précédente illisible avec un historique abîmé' }
+            if (@(Get-DiagHistoryRows).Count -ne 1) { throw 'ligne abîmée gardée dans l''historique' }
+            if (@(Get-JournalEntries).Count -ne 1) { throw 'ligne abîmée gardée dans le journal' }
+            $k = Join-Path $tmp 'verrou.exe'; [IO.File]::WriteAllText($k, 'x')
+            $lock = [IO.File]::Open($k, 'Open', 'Read', 'None')
+            try { if (Get-FileSha256 $k) { throw 'empreinte annoncée pour un fichier illisible' } } finally { $lock.Dispose() }
+            if ((Get-FileSha256 $k) -notmatch '^[0-9A-F]{64}$') { throw 'empreinte non relue une fois le fichier libéré' }
+        }
+        finally {
+            $script:DiagHistoryFile = $saved.Hist; $script:DiagHistoryCache = $saved.Cache; $script:JournalFile = $saved.Journal
+            Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
     & $step 'Fiche : infos du poste lues à côté, identiques à la lecture directe' {
         $bg = Invoke-InBackground -Functions 'Get-PosteInfo', 'Get-BitLockerState' -Variables @{ IsAdmin = $IsAdmin } -Script { Get-PosteInfo }
         if ($bg -isnot [Collections.Specialized.OrderedDictionary]) { throw "résultat inattendu ($(if ($bg) { $bg.GetType().Name } else { 'vide' }))" }
@@ -20377,9 +20468,9 @@ function Save-TimeSaved($Saved, [datetime]$SessionStart, [string]$Ticket) {
     $file = Get-GainsFile
     if (-not $file) { return }
     $id = '{0}_{1:yyyyMMddHHmmss}' -f $env:COMPUTERNAME, $SessionStart
-    $rows = @(if (Test-Path -LiteralPath $file) { Import-Csv -LiteralPath $file -Delimiter ';' -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object Session -ne $id })
+    $rows = @(if (Test-Path -LiteralPath $file) { Import-Csv -LiteralPath $file -Delimiter ';' -Encoding UTF8 -ErrorAction Stop | Where-Object Session -ne $id })
     $rows += [pscustomobject]@{ Session = $id; Date = (Get-Date).ToString('s'); Poste = $env:COMPUTERNAME; Ticket = $Ticket; MinutesManuelles = $Saved.Manual; MinutesOutil = $Saved.Tool }
-    $rows | Export-Csv -LiteralPath $file -Delimiter ';' -Encoding UTF8 -NoTypeInformation -ErrorAction Stop
+    Write-StateCsv $file $rows
 }
 
 # Minutes gagnées et nombre d'interventions du mois de $When, tous les fichiers de gains réunis (clé et poste).
@@ -21392,7 +21483,7 @@ function Test-ToolUpdateBytes([byte[]]$Bytes, [string]$Sha256 = '', [string]$Ver
 function Install-ToolBytes([byte[]]$Bytes, [string]$Origin) {
     $self = $ToolFile.FullName
     Copy-Item -LiteralPath $self -Destination "$self.bak" -Force -ErrorAction Stop
-    [IO.File]::WriteAllBytes($self, $Bytes)
+    Write-StateBytes $self $Bytes   # clé retirée ou coupure pendant l'écriture : l'outil actuel reste entier
     Write-Log "Outil mis à jour ($Origin) ; ancienne version : $self.bak"
     Write-Log 'Version modifiée : la valider de nouveau (Apparence > Valider cette version) si la vérification d''intégrité est utilisée.' 'WARN'
     Start-NewerCopy $self
@@ -21600,7 +21691,7 @@ function Save-Visit($Visit) {
         if (-not (Test-DirWritable $dir)) { continue }
         try {
             $rows = @(if (Test-Path -LiteralPath $f) { Import-Csv -LiteralPath $f -Delimiter ';' -Encoding UTF8 -ErrorAction Stop | Where-Object Session -ne $Visit.Session })
-            @($rows) + $row | Export-Csv -LiteralPath $f -Delimiter ';' -Encoding UTF8 -NoTypeInformation -ErrorAction Stop
+            Write-StateCsv $f (@($rows) + $row)
             $done++
         }
         catch { Write-Log "Visite non notée dans $f : $($_.Exception.Message)" 'WARN' }
@@ -21919,7 +22010,7 @@ function Show-Check {
     $token = [guid]::NewGuid()
     $script:CheckToken = $token
     $BtnRun.IsEnabled = $false
-    Start-InBackground -Functions 'Get-PosteChecks', 'Get-BitLockerState', 'Get-WindowsSupportEnd', 'Get-ServerSupportEnd', 'Get-ExpectedAntivirusState', 'Get-LocalAccountState', 'Get-OldDrivers', 'Get-OldDriverRow' `
+    Start-InBackground -Functions 'Get-PosteChecks', 'Get-BitLockerState', 'Get-WindowsSupportEnd', 'Get-ServerSupportEnd', 'Get-ExpectedAntivirusState', 'Get-LocalAccountState', 'Get-LocalAdminNames', 'Get-OldDrivers', 'Get-OldDriverRow' -MaxMinutes 15 `
         -Variables @{ IsAdmin = $IsAdmin; WindowsSupportEnd = $WindowsSupportEnd; LastRun = $script:LastRun; ExpectedAntivirus = $ExpectedAntivirus; DriverChecked = (Get-DriverCheckDate) } `
         -Script { Get-PosteChecks $LastRun } -State @{ Token = $token } -OnDone {
             param($Result, $State)

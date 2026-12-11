@@ -48,7 +48,7 @@ function Save-Visit($Visit) {
         if (-not (Test-DirWritable $dir)) { continue }
         try {
             $rows = @(if (Test-Path -LiteralPath $f) { Import-Csv -LiteralPath $f -Delimiter ';' -Encoding UTF8 -ErrorAction Stop | Where-Object Session -ne $Visit.Session })
-            @($rows) + $row | Export-Csv -LiteralPath $f -Delimiter ';' -Encoding UTF8 -NoTypeInformation -ErrorAction Stop
+            Write-StateCsv $f (@($rows) + $row)
             $done++
         }
         catch { Write-Log "Visite non notée dans $f : $($_.Exception.Message)" 'WARN' }

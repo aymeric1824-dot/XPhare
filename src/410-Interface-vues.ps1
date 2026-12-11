@@ -206,7 +206,7 @@ function Show-Check {
     $token = [guid]::NewGuid()
     $script:CheckToken = $token
     $BtnRun.IsEnabled = $false
-    Start-InBackground -Functions 'Get-PosteChecks', 'Get-BitLockerState', 'Get-WindowsSupportEnd', 'Get-ServerSupportEnd', 'Get-ExpectedAntivirusState', 'Get-LocalAccountState', 'Get-OldDrivers', 'Get-OldDriverRow' `
+    Start-InBackground -Functions 'Get-PosteChecks', 'Get-BitLockerState', 'Get-WindowsSupportEnd', 'Get-ServerSupportEnd', 'Get-ExpectedAntivirusState', 'Get-LocalAccountState', 'Get-LocalAdminNames', 'Get-OldDrivers', 'Get-OldDriverRow' -MaxMinutes 15 `
         -Variables @{ IsAdmin = $IsAdmin; WindowsSupportEnd = $WindowsSupportEnd; LastRun = $script:LastRun; ExpectedAntivirus = $ExpectedAntivirus; DriverChecked = (Get-DriverCheckDate) } `
         -Script { Get-PosteChecks $LastRun } -State @{ Token = $token } -OnDone {
             param($Result, $State)

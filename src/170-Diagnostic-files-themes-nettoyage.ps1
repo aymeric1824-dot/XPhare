@@ -130,6 +130,7 @@ function Add-DiagThemeRequest([string]$Key) {
     Update-DiagView ''
 }
 
+$DiagMaxMinutes = 30   # durée au-delà de laquelle l'analyse d'un thème est abandonnée (Windows ne répond plus)
 function Invoke-DiagTheme([string]$Key) {
     if (Test-RunBusy) { return }
     if ($script:DiagBusy) { Add-DiagThemeRequest $Key; return }
@@ -143,7 +144,7 @@ function Invoke-DiagTheme([string]$Key) {
         # Contrôles du catalogue rattachés à ce thème : évalués à la suite des analyses du thème.
         $checks = Get-ThemeCatalogChecks $Key
         $code = if ($Key -ne 'Catalog' -and $checks.Count) { "$($t.Fn); Get-DiagCatalog" } else { $t.Fn }
-        $rows = @(Invoke-InBackground -Functions (@($t.Fn, 'Get-MainIPv4') + $DiagHelpers + @($t.Needs | Where-Object { $_ }) | Sort-Object -Unique) -Variables @{ IsAdmin = $IsAdmin; IsServer = $IsServerDetected; NetServices = $NetServices; RootPath = $RootPath; KeyScanEnabled = $KeyScanEnabled; CatalogChecks = $checks } -Script ([scriptblock]::Create($code)) | ForEach-Object { $_ })
+        $rows = @(Invoke-InBackground -Functions (@($t.Fn, 'Get-MainIPv4') + $DiagHelpers + @($t.Needs | Where-Object { $_ }) | Sort-Object -Unique) -Variables @{ IsAdmin = $IsAdmin; IsServer = $IsServerDetected; NetServices = $NetServices; RootPath = $RootPath; KeyScanEnabled = $KeyScanEnabled; CatalogChecks = $checks } -Script ([scriptblock]::Create($code)) -MaxMinutes $(if ($t.Manual) { 0 } else { $DiagMaxMinutes }) | ForEach-Object { $_ })
         # Rien renvoyé alors que l'analyse a eu des erreurs : analyse incomplète, résultats précédents gardés.
         if (-not $rows.Count -and $script:LastBackgroundErrors -and $script:DiagResults.Contains($Key)) {
             throw "analyse incomplète ($($script:LastBackgroundErrors) erreur(s) : $($script:LastBackgroundError)) ; résultats précédents gardés"

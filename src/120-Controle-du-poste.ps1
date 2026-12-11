@@ -57,6 +57,21 @@ function Get-ExpectedAntivirusState([string]$Pattern, [string[]]$Known, [string[
 # Comptes locaux : compte Invité actif, autres administrateurs locaux que l'utilisateur (à faire confirmer par le client).
 # Entrées : objets Name, Enabled, SID (Get-LocalUser) et noms des administrateurs locaux. PasswordRequired n'est pas
 # utilisé : Windows le laisse à Faux sur des comptes qui ont pourtant un mot de passe (faux positifs).
+# Administrateurs locaux du poste. Get-LocalGroupMember échoue dès qu'un membre est orphelin ou vient d'Entra ID : la
+# liste paraissait vide et le contrôle annonçait « rien d'anormal ». Lecture par ADSI dans ce cas. -Adsi : pour l'autotest.
+function Get-LocalAdminNames([switch]$Adsi) {
+    if (-not $Adsi) {
+        try { return @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop | Where-Object PrincipalSource -eq 'Local' | ForEach-Object Name) } catch { }
+    }
+    $name = (New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544').Translate([Security.Principal.NTAccount]).Value.Split('\')[-1]
+    $group = [ADSI]"WinNT://$env:COMPUTERNAME/$name,group"
+    @($group.Invoke('Members') | ForEach-Object {
+        $path = $_.GetType().InvokeMember('ADsPath', 'GetProperty', $null, $_, $null)
+        $class = $_.GetType().InvokeMember('Class', 'GetProperty', $null, $_, $null)
+        if ($class -eq 'User' -and $path -match "/$([regex]::Escape($env:COMPUTERNAME))/([^/]+)$") { $Matches[1] }
+    })
+}
+
 function Get-LocalAccountState($Users, [string[]]$Admins, [string]$Current) {
     $on = @($Users | Where-Object Enabled)
     $guest = @($on | Where-Object { $_.SID -like 'S-1-5-*-501' -or $_.Name -match '^(Invité|Guest)$' })
@@ -156,7 +171,7 @@ function Get-PosteChecks($LastRun) {
 
     try {
         $users = @(Get-LocalUser -ErrorAction Stop)
-        $admins = @(try { Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop | Where-Object PrincipalSource -eq 'Local' | ForEach-Object Name } catch { })
+        $admins = @(Get-LocalAdminNames)
         $acc = Get-LocalAccountState $users $admins $env:USERNAME
         & $add 'Comptes locaux' $acc.State $acc.Detail 'désactiver le compte Invité, et faire confirmer au client chaque administrateur (Gestion de l''ordinateur › Utilisateurs et groupes locaux)'
     }

@@ -414,6 +414,43 @@ function Invoke-SelfTest {
         if (@($err).Count) { throw "script de la Corbeille invalide : $($err[0].Message)" }
         if ($DiskCleanBinScript -notmatch 'SystemDrive\\`\$Recycle\.Bin') { throw 'chemin de la Corbeille inattendu' }
     }
+    & $step 'Attentes limitées, historique abîmé, administrateurs, fichiers CSV' {
+        $sw = [Diagnostics.Stopwatch]::StartNew(); $why = ''
+        try { $null = Invoke-InBackground -Script { Start-Sleep -Seconds 20 } -MaxMinutes 0.02 } catch { $why = $_.Exception.Message }
+        if ($why -notmatch 'aucune réponse' -or $sw.Elapsed.TotalSeconds -gt 8) { throw "traitement bloqué non abandonné ($why, $($sw.Elapsed.TotalSeconds) s)" }
+        if ("$(Invoke-InBackground -Script { 'fini' } -MaxMinutes 1)" -ne 'fini') { throw 'résultat perdu avec une durée limite' }
+        # Les deux lectures doivent voir les mêmes comptes locaux (ADSI voit en plus les comptes Microsoft).
+        $adsi = @(Get-LocalAdminNames -Adsi); if (-not $adsi.Count) { throw 'aucun administrateur lu par ADSI' }
+        foreach ($n in @(Get-LocalAdminNames)) { if ($adsi -notcontains ($n -split '\\')[-1]) { throw "administrateur absent de la lecture ADSI : $n" } }
+        foreach ($s in $AppRepairScript, $AppUninstallScript) {
+            $err = $null; [void][Management.Automation.Language.Parser]::ParseInput($s, [ref]$null, [ref]$err); if (@($err).Count) { throw "script logiciel invalide : $($err[0].Message)" }
+        }
+        $tmp = Join-Path $env:TEMP ('XPhare_csv_' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $tmp | Out-Null
+        $saved = @{ Hist = $DiagHistoryFile; Cache = $script:DiagHistoryCache; Journal = $JournalFile }
+        try {
+            $f = Join-Path $tmp 'a.csv'
+            Write-StateCsv $f @([pscustomobject]@{ Date = '2026-01-02T10:00:00'; Theme = 'T'; Label = 'Écran ; « test »'; State = 'warn'; Detail = "a`r`nb" })
+            if ([IO.File]::ReadAllBytes($f)[0] -ne 0xEF) { throw 'CSV sans marque d''encodage' }
+            $r = @(Import-Csv -LiteralPath $f -Delimiter ';' -Encoding UTF8)
+            if ($r.Count -ne 1 -or $r[0].Label -ne 'Écran ; « test »' -or $r[0].Detail -ne "a`r`nb" -or $r[0].Date -ne '2026-01-02T10:00:00') { throw 'CSV relu différent' }
+            # Fin de fichier abîmée (coupure de courant) : la ligne est ignorée, le reste est lu.
+            [IO.File]::AppendAllText($f, "`"2026-01-`0`0`0`";`"T`";`"x`"`r`n")
+            $script:DiagHistoryFile = $f; $script:DiagHistoryCache = $null; $script:JournalFile = $f
+            $v = Get-DiagVisit 'T'
+            if (-not $v -or $v.States['Écran ; « test »'] -ne 'warn') { throw 'visite précédente illisible avec un historique abîmé' }
+            if (@(Get-DiagHistoryRows).Count -ne 1) { throw 'ligne abîmée gardée dans l''historique' }
+            if (@(Get-JournalEntries).Count -ne 1) { throw 'ligne abîmée gardée dans le journal' }
+            $k = Join-Path $tmp 'verrou.exe'; [IO.File]::WriteAllText($k, 'x')
+            $lock = [IO.File]::Open($k, 'Open', 'Read', 'None')
+            try { if (Get-FileSha256 $k) { throw 'empreinte annoncée pour un fichier illisible' } } finally { $lock.Dispose() }
+            if ((Get-FileSha256 $k) -notmatch '^[0-9A-F]{64}$') { throw 'empreinte non relue une fois le fichier libéré' }
+        }
+        finally {
+            $script:DiagHistoryFile = $saved.Hist; $script:DiagHistoryCache = $saved.Cache; $script:JournalFile = $saved.Journal
+            Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
     & $step 'Fiche : infos du poste lues à côté, identiques à la lecture directe' {
         $bg = Invoke-InBackground -Functions 'Get-PosteInfo', 'Get-BitLockerState' -Variables @{ IsAdmin = $IsAdmin } -Script { Get-PosteInfo }
         if ($bg -isnot [Collections.Specialized.OrderedDictionary]) { throw "résultat inattendu ($(if ($bg) { $bg.GetType().Name } else { 'vide' }))" }

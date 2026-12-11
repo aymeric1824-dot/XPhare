@@ -27,7 +27,7 @@ $AdminDirScript
 $SignerCheckScript
     `$f = Join-Path `$adm $(ConvertTo-PsLiteral $d.File)
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    Invoke-WebRequest -Uri $(ConvertTo-PsLiteral $d.Url) -OutFile `$f -UseBasicParsing
+    Invoke-WebRequest -Uri $(ConvertTo-PsLiteral $d.Url) -OutFile `$f -UseBasicParsing -TimeoutSec 60
     if (-not (Test-SignedBy `$f $(ConvertTo-PsLiteral $d.Signer))) { Remove-Item -LiteralPath `$f -Force; throw "Fichier téléchargé refusé : signature de l'éditeur absente ou invalide" }
     for (`$try = 0; `$try -lt 3; `$try++) {
         Wait-Msi
@@ -143,7 +143,7 @@ New-Item -ItemType Directory -Path `$dir -Force | Out-Null
 `$setup = Join-Path `$dir 'setup.exe'
 Write-Host ''; Write-Host '1/3  Outil de déploiement Office (Microsoft)' -ForegroundColor Yellow
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-Invoke-WebRequest -Uri $(ConvertTo-PsLiteral $OfficeSetupUrl) -OutFile `$setup -UseBasicParsing
+Invoke-WebRequest -Uri $(ConvertTo-PsLiteral $OfficeSetupUrl) -OutFile `$setup -UseBasicParsing -TimeoutSec 60
 if (-not (Test-SignedBy `$setup 'Microsoft Corporation')) { Remove-Item -LiteralPath `$setup -Force; throw "Outil Office refusé : signature Microsoft absente ou invalide" }
 Set-Content -LiteralPath (Join-Path `$dir 'config.xml') -Value $(ConvertTo-PsLiteral $xml) -Encoding UTF8
 Write-Host ''; Write-Host 'Téléchargement de Microsoft 365 (avant de retirer quoi que ce soit)' -ForegroundColor Yellow

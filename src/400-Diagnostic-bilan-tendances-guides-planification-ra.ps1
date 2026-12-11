@@ -78,7 +78,7 @@ $script:DiagHistoryCache = $null
 function Get-DiagHistoryRows {
     if ($null -eq $script:DiagHistoryCache) {
         $script:DiagHistoryCache = @(if ((Test-Path -LiteralPath $DiagHistoryFile) -and (Test-TrustedFile $DiagHistoryFile)) {
-            Import-Csv -LiteralPath $DiagHistoryFile -Delimiter ';' -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_.Date -match '^\d{4}-\d\d-\d\dT' } })
+            Import-Csv -LiteralPath $DiagHistoryFile -Delimiter ';' -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_.Date -match '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$' } })
     }
     $script:DiagHistoryCache
 }

@@ -75,7 +75,9 @@ function Wait-Ui([hashtable]$State, [scriptblock]$Until, [int]$Ms = 40) {
 
 # Lance un traitement long dans un espace d'exécution séparé et rend la main aussitôt : $OnDone (résultat, $State)
 # est appelé par la fenêtre à la fin. Pour une vue qui ne doit pas bloquer l'action qui l'a ouverte (clic).
-function Start-InBackground([string[]]$Functions, [hashtable]$Variables, [scriptblock]$Script, [scriptblock]$OnDone, [hashtable]$State) {
+# $MaxMinutes : au-delà, traitement abandonné ($OnDone reçoit $null) : un service de Windows bloqué (WMI, partage qui ne
+# répond plus) laissait sinon l'outil en attente jusqu'à sa fermeture. 0 = sans limite.
+function Start-InBackground([string[]]$Functions, [hashtable]$Variables, [scriptblock]$Script, [scriptblock]$OnDone, [hashtable]$State, [double]$MaxMinutes = 0) {
     $iss = [Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
     foreach ($f in $Functions) { $iss.Commands.Add((New-Object Management.Automation.Runspaces.SessionStateFunctionEntry $f, (Get-Item "function:$f").Definition)) }
     foreach ($k in $Variables.Keys) { $iss.Variables.Add((New-Object Management.Automation.Runspaces.SessionStateVariableEntry $k, $Variables[$k], '')) }
@@ -87,11 +89,20 @@ function Start-InBackground([string[]]$Functions, [hashtable]$Variables, [script
     [void]$ps.AddScript($Script.ToString())
     $tm = New-Object Windows.Threading.DispatcherTimer
     $tm.Interval = [TimeSpan]::FromMilliseconds(50)
-    $tm.Tag = @{ PS = $ps; RS = $rs; H = $ps.BeginInvoke(); OnDone = $OnDone; State = $State }
+    $tm.Tag = @{ PS = $ps; RS = $rs; H = $ps.BeginInvoke(); OnDone = $OnDone; State = $State; Max = $MaxMinutes
+                 Limit = $(if ($MaxMinutes) { (Get-Date).AddMinutes($MaxMinutes) } else { [datetime]::MaxValue }) }
     $tm.Add_Tick({
         param($s)
         $x = $s.Tag
-        if (-not $x.H.IsCompleted) { return }
+        if (-not $x.H.IsCompleted) {
+            if ((Get-Date) -lt $x.Limit) { return }
+            # Pas de Dispose : il attendrait la fin de l'appel bloqué, dans la fenêtre. Arrêt demandé, sans l'attendre.
+            $s.Stop()
+            [void]$x.PS.BeginStop($null, $null)
+            Write-Log "Traitement en arrière-plan abandonné : aucune réponse de Windows après $($x.Max) minutes." 'ERROR'
+            & $x.OnDone $null $x.State
+            return
+        }
         $s.Stop()
         $r = $null
         try { $r = $x.PS.EndInvoke($x.H) } catch { Write-Log "Traitement en arrière-plan interrompu : $($_.Exception.Message)" 'ERROR' }
@@ -103,7 +114,8 @@ function Start-InBackground([string[]]$Functions, [hashtable]$Variables, [script
 
 # Exécute un traitement long dans un espace d'exécution séparé, sans figer l'interface.
 # Les fonctions et variables nécessaires y sont copiées ; renvoie la sortie du script.
-function Invoke-InBackground([string[]]$Functions, [hashtable]$Variables, [scriptblock]$Script) {
+# $MaxMinutes : au-delà, traitement abandonné et erreur renvoyée (0 = sans limite).
+function Invoke-InBackground([string[]]$Functions, [hashtable]$Variables, [scriptblock]$Script, [double]$MaxMinutes = 0) {
     $iss = [Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
     foreach ($f in $Functions) { $iss.Commands.Add((New-Object Management.Automation.Runspaces.SessionStateFunctionEntry $f, (Get-Item "function:$f").Definition)) }
     foreach ($k in $Variables.Keys) { $iss.Variables.Add((New-Object Management.Automation.Runspaces.SessionStateVariableEntry $k, $Variables[$k], '')) }
@@ -113,15 +125,19 @@ function Invoke-InBackground([string[]]$Functions, [hashtable]$Variables, [scrip
     $ps = [powershell]::Create()
     $ps.Runspace = $rs
     [void]$ps.AddScript($Script.ToString())
+    $late = $false
     try {
         $h = $ps.BeginInvoke()
-        Wait-Ui -State @{ H = $h } -Until { param($st) $st.H.IsCompleted }
+        $limit = if ($MaxMinutes) { (Get-Date).AddMinutes($MaxMinutes) } else { [datetime]::MaxValue }
+        Wait-Ui -State @{ H = $h; Limit = $limit } -Until { param($st) $st.H.IsCompleted -or (Get-Date) -ge $st.Limit }
+        if (-not $h.IsCompleted) { $late = $true; throw "aucune réponse de Windows après $MaxMinutes minutes (service bloqué ?) : redémarrer le poste puis relancer" }
         $out = $ps.EndInvoke($h)
         $script:LastBackgroundErrors = $ps.Streams.Error.Count
         $script:LastBackgroundError = if ($ps.Streams.Error.Count) { "$($ps.Streams.Error[0])" } else { '' }
         $out
     }
-    finally { $ps.Dispose(); $rs.Dispose() }
+    # Abandonné : pas de Dispose (il attendrait la fin de l'appel bloqué), seulement l'arrêt demandé.
+    finally { if ($late) { [void]$ps.BeginStop($null, $null) } else { $ps.Dispose(); $rs.Dispose() } }
 }
 
 # Journal affiché : toutes les lignes sont gardées (5 000 dernières) ; le filtre (tout, alertes, erreurs, texte cherché)
@@ -460,16 +476,24 @@ function Get-SessionProcess([string[]]$Name) {
 
 # Fichier d'état écrit à côté, forcé sur le disque, puis mis en place d'un coup : une coupure ou un redémarrage pendant
 # l'écriture laisse l'ancien fichier entier, jamais un fichier à moitié écrit (reprise, profils, favoris).
-function Write-StateFile([string]$File, [string]$Text) {
-    $enc = New-Object Text.UTF8Encoding $false
+# -Bom : marque d'encodage en tête (fichiers CSV ouverts dans Excel).
+function Write-StateFile([string]$File, [string]$Text, [switch]$Bom) {
+    if ($Bom) { $Text = [char]0xFEFF + $Text }
+    Write-StateBytes $File (New-Object Text.UTF8Encoding $false).GetBytes($Text)
+}
+# Tableau CSV (séparateur « ; ») réécrit en entier : une clé retirée pendant l'écriture ne fait plus perdre l'historique.
+function Write-StateCsv([string]$File, $Rows) {
+    Write-StateFile $File ((@($Rows | ConvertTo-Csv -Delimiter ';' -NoTypeInformation) -join "`r`n") + "`r`n") -Bom
+}
+function Write-StateBytes([string]$File, [byte[]]$Bytes) {
     $tmp = '{0}.{1}.tmp' -f $File, [guid]::NewGuid().ToString('N')
     try {
         $s = New-Object IO.FileStream($tmp, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
-        try { $b = $enc.GetBytes($Text); $s.Write($b, 0, $b.Length); $s.Flush($true) } finally { $s.Dispose() }
+        try { $s.Write($Bytes, 0, $Bytes.Length); $s.Flush($true) } finally { $s.Dispose() }
         if (Test-Path -LiteralPath $File) { [IO.File]::Replace($tmp, $File, [NullString]::Value) } else { [IO.File]::Move($tmp, $File) }
     }
     # Remplacement refusé (droits du dossier, fichier lu au même moment) : écriture directe, dont l'erreur remonte.
-    catch { [IO.File]::WriteAllText($File, $Text, $enc) }
+    catch { [IO.File]::WriteAllBytes($File, $Bytes) }
     finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue } }
 }
 

@@ -120,7 +120,7 @@ function Test-ToolUpdateBytes([byte[]]$Bytes, [string]$Sha256 = '', [string]$Ver
 function Install-ToolBytes([byte[]]$Bytes, [string]$Origin) {
     $self = $ToolFile.FullName
     Copy-Item -LiteralPath $self -Destination "$self.bak" -Force -ErrorAction Stop
-    [IO.File]::WriteAllBytes($self, $Bytes)
+    Write-StateBytes $self $Bytes   # clé retirée ou coupure pendant l'écriture : l'outil actuel reste entier
     Write-Log "Outil mis à jour ($Origin) ; ancienne version : $self.bak"
     Write-Log 'Version modifiée : la valider de nouveau (Apparence > Valider cette version) si la vérification d''intégrité est utilisée.' 'WARN'
     Start-NewerCopy $self

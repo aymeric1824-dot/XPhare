@@ -14,7 +14,7 @@ function Save-DiagHistory([string]$Key, $Rows) {
         # Au-delà de 2 Mo (des années de visites), seules les 8 000 dernières lignes sont gardées.
         if ((Get-Item -LiteralPath $DiagHistoryFile).Length -gt 2MB) {
             $keep = @(Get-Content -LiteralPath $DiagHistoryFile -Encoding UTF8)
-            Set-Content -LiteralPath $DiagHistoryFile -Value (@($keep[0]) + @($keep | Select-Object -Last 8000)) -Encoding UTF8
+            Write-StateFile $DiagHistoryFile (((@($keep[0]) + @($keep | Select-Object -Last 8000)) -join "`r`n") + "`r`n") -Bom
         }
     }
     catch { Write-Log "Historique du diagnostic non mis à jour : $($_.Exception.Message)" 'WARN' }
@@ -24,7 +24,7 @@ function Save-DiagHistory([string]$Key, $Rows) {
 function Get-DiagVisit([string]$Key) {
     if (-not (Test-Path -LiteralPath $DiagHistoryFile) -or -not (Test-TrustedFile $DiagHistoryFile)) { return }
     $limit = (Get-Date).AddHours(-12)
-    $old = @(Import-Csv -LiteralPath $DiagHistoryFile -Delimiter ';' -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_.Theme -eq $Key -and [datetime]$_.Date -lt $limit })
+    $old = @(Import-Csv -LiteralPath $DiagHistoryFile -Delimiter ';' -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_.Theme -eq $Key -and $_.Date -match '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$' -and [datetime]$_.Date -lt $limit })
     if (-not $old.Count) { return }
     $last = ($old | Sort-Object Date | Select-Object -Last 1).Date
     $map = @{}; foreach ($r in $old | Where-Object Date -eq $last) { $map[$r.Label] = $r.State }

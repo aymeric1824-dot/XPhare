@@ -96,7 +96,10 @@ function Get-FileSha256([string]$Path) {
     $k = "$Path|$($f.Length)|$($f.LastWriteTimeUtc.Ticks)"
     if (-not $script:HashCache.ContainsKey($k)) {
         $StatusText.Text = "Calcul de l'empreinte · $($f.Name)"
-        $script:HashCache[$k] = "$(Invoke-InBackground -Variables @{ P = $Path } -Script { (Get-FileHash -LiteralPath $P -Algorithm SHA256).Hash })"
+        $hash = "$(Invoke-InBackground -Variables @{ P = $Path } -Script { (Get-FileHash -LiteralPath $P -Algorithm SHA256).Hash })"
+        # Fichier illisible (verrouillé, clé retirée) : pas d'empreinte, et rien de retenu pour l'essai suivant.
+        if ($hash -notmatch '^[0-9A-F]{64}$') { Write-Log "  Empreinte illisible : $($f.Name)" 'WARN'; return '' }
+        $script:HashCache[$k] = $hash
     }
     $script:HashCache[$k]
 }
@@ -107,12 +110,14 @@ function Save-ValidatedHashes($Queue) {
     $files = @(Get-CheckableFiles $Queue)
     if (-not $files.Count) { Show-Toast 'Aucun installateur ni script dans le panier' 'info'; return }
     $m = Get-ValidatedHashes
+    $files = @($files | Where-Object { Get-FileSha256 $_.Path })   # fichier illisible : jamais validé sans empreinte
+    if (-not $files.Count) { Show-Toast 'Aucun fichier validé : empreintes illisibles (voir le journal)' 'err'; return }
     foreach ($it in $files) {
         $m[(Get-RelativeKey $it.Path)] = [pscustomobject]@{ Fichier = (Get-RelativeKey $it.Path); SHA256 = (Get-FileSha256 $it.Path); Taille = (Get-Item -LiteralPath $it.Path).Length
                                                             Valide = (Get-Date).ToString('dd/MM/yyyy HH:mm'); Par = "$env:USERDOMAIN\$env:USERNAME" }
     }
     try {
-        $m.Values | Sort-Object Fichier | Export-Csv -LiteralPath $HashFile -Delimiter ';' -Encoding UTF8 -NoTypeInformation -ErrorAction Stop
+        Write-StateCsv $HashFile @($m.Values | Sort-Object Fichier)
         Write-Log "Empreintes validées : $($files.Count) fichier(s) dans $HashFile"
         if ($script:RootWriters.Count) { Write-Log '  Attention : dossier modifiable par tous, le fichier d''empreintes aussi.' 'WARN' }
         Show-Toast "$($files.Count) fichier(s) validé(s)" 'ok'
@@ -153,7 +158,7 @@ function Confirm-Files($Queue) {
         }
         $e = $m[(Get-RelativeKey $it.Path)]
         if (-not $e) { continue }
-        if ((Get-FileSha256 $it.Path) -eq $e.SHA256) { $trusted += $it; Write-Log "  Empreinte conforme : $($it.Name) (validé le $($e.Valide))" }
+        if ($e.SHA256 -and (Get-FileSha256 $it.Path) -eq $e.SHA256) { $trusted += $it; Write-Log "  Empreinte conforme : $($it.Name) (validé le $($e.Valide))" }
         else { $changed += "•  $($it.Name)  (validé le $($e.Valide) par $($e.Par))"; $changedItems += $it }
     }
     if ($changed.Count) {
@@ -197,6 +202,7 @@ function Save-PosteSnapshot([switch]$Force) {
     # Un échec (droits, disque) ne doit jamais empêcher le panier de démarrer : seulement noté.
     try {
         $snap = Invoke-InBackground -Functions 'Get-PosteSnapshot' -Variables @{} -Script { Get-PosteSnapshot }
+        if (-not $snap -or -not @($snap.Apps).Count) { throw 'liste des logiciels illisible' }
         New-Item -ItemType Directory -Path (Split-Path $SnapshotFile) -Force -ErrorAction SilentlyContinue | Out-Null
         [IO.File]::WriteAllText($SnapshotFile, ($snap | ConvertTo-Json -Depth 4 -Compress), (New-Object Text.UTF8Encoding $false))
         Grant-SessionAccess $SnapshotFile
@@ -214,10 +220,13 @@ function Get-SnapshotChanges {
     $old = try { Get-Content -LiteralPath $SnapshotFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $null }
     if (-not $old) { return }
     $now = Invoke-InBackground -Functions 'Get-PosteSnapshot' -Variables @{} -Script { Get-PosteSnapshot }
+    if (-not $now) { Write-Log 'Changements depuis l''instantané non calculés : liste des logiciels illisible.' 'WARN'; return }
     $rows = @()
     foreach ($kind in @(@('Apps', 'Logiciels'), @('Store', 'Applications du Store'))) {
         $a = @{}; foreach ($x in @($old.($kind[0]))) { $a[$x.N] = $x.V }
         $b = @{}; foreach ($x in @($now.($kind[0]))) { $b[$x.N] = $x.V }
+        # Une des deux listes vide (lecture ratée d'un côté) : tout paraîtrait ajouté ou retiré.
+        if (-not $a.Count -or -not $b.Count) { continue }
         $added = @($b.Keys | Where-Object { -not $a.ContainsKey($_) } | Sort-Object)
         $removed = @($a.Keys | Where-Object { -not $b.ContainsKey($_) } | Sort-Object)
         $updated = @($b.Keys | Where-Object { $a.ContainsKey($_) -and $a[$_] -ne $b[$_] } | Sort-Object | ForEach-Object { "$_ ($($a[$_]) → $($b[$_]))" })
@@ -248,8 +257,7 @@ function Add-JournalEntry($Item, [string]$Text, [bool]$Failed) {
         # Journal d'une version précédente, sans les colonnes de durée : réécrit avec (Export-Csv -Append refuserait).
         if (-not $new -and (Get-Content -LiteralPath $JournalFile -TotalCount 1 -Encoding UTF8) -notmatch '"Debut"') {
             $old = @(Import-Csv -LiteralPath $JournalFile -Delimiter ';' -Encoding UTF8)
-            $old | Select-Object Date, Compte, Type, Element, Etat, Resultat, @{ n = 'Debut'; e = { '' } }, @{ n = 'Secondes'; e = { '' } } |
-                Export-Csv -LiteralPath $JournalFile -Delimiter ';' -Encoding UTF8 -NoTypeInformation -ErrorAction Stop
+            Write-StateCsv $JournalFile @($old | Select-Object Date, Compte, Type, Element, Etat, Resultat, @{ n = 'Debut'; e = { '' } }, @{ n = 'Secondes'; e = { '' } })
         }
         $end = Get-Date
         $start = $Item.StartedAt
@@ -334,6 +342,7 @@ function Get-RunEta($Run) {
 
 function Get-JournalEntries {
     if (-not (Test-Path -LiteralPath $JournalFile) -or -not (Test-TrustedFile $JournalFile)) { return }
-    @(Import-Csv -LiteralPath $JournalFile -Delimiter ';' -Encoding UTF8 -ErrorAction SilentlyContinue)
+    # Ligne abîmée (coupure pendant l'écriture) ignorée : sa date illisible arrêtait le rapport et le bilan.
+    @(Import-Csv -LiteralPath $JournalFile -Delimiter ';' -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_.Date -match '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$' })
 }
 

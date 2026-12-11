@@ -157,9 +157,9 @@ function Save-TimeSaved($Saved, [datetime]$SessionStart, [string]$Ticket) {
     $file = Get-GainsFile
     if (-not $file) { return }
     $id = '{0}_{1:yyyyMMddHHmmss}' -f $env:COMPUTERNAME, $SessionStart
-    $rows = @(if (Test-Path -LiteralPath $file) { Import-Csv -LiteralPath $file -Delimiter ';' -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object Session -ne $id })
+    $rows = @(if (Test-Path -LiteralPath $file) { Import-Csv -LiteralPath $file -Delimiter ';' -Encoding UTF8 -ErrorAction Stop | Where-Object Session -ne $id })
     $rows += [pscustomobject]@{ Session = $id; Date = (Get-Date).ToString('s'); Poste = $env:COMPUTERNAME; Ticket = $Ticket; MinutesManuelles = $Saved.Manual; MinutesOutil = $Saved.Tool }
-    $rows | Export-Csv -LiteralPath $file -Delimiter ';' -Encoding UTF8 -NoTypeInformation -ErrorAction Stop
+    Write-StateCsv $file $rows
 }
 
 # Minutes gagnées et nombre d'interventions du mois de $When, tous les fichiers de gains réunis (clé et poste).

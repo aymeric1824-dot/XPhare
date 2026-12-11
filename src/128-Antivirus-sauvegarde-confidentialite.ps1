@@ -23,7 +23,7 @@ $url = if ([Environment]::Is64BitOperatingSystem) { 'https://go.microsoft.com/fw
 $exe = Join-Path $adm 'msert.exe'
 Write-Host '1/3 Téléchargement de Microsoft Safety Scanner (200 Mo environ)…'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-Invoke-WebRequest -Uri $url -OutFile $exe -UseBasicParsing
+Invoke-WebRequest -Uri $url -OutFile $exe -UseBasicParsing -TimeoutSec 60
 if (-not (Test-SignedBy $exe 'Microsoft Corporation')) { Remove-Item -LiteralPath $exe -Force; throw 'Fichier téléchargé sans signature valide de Microsoft : supprimé, analyse annulée' }
 $log = Join-Path $env:SystemRoot 'debug\msert.log'
 Write-Host '2/3 Analyse et suppression des menaces (10 à 30 minutes, le poste reste utilisable)…'

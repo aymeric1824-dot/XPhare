@@ -472,7 +472,7 @@ New-Item -ItemType Directory -Path $(ConvertTo-PsLiteral $report) -Force | Out-N
 $launch
 `$c = `$p.ExitCode
 # Lenovo : tvsu.exe rend la main aussitôt, le travail continue dans tvsukernel.
-if ($(ConvertTo-PsLiteral $OemTool.Brand) -eq 'Lenovo') { Start-Sleep 10; while (Get-Process tvsukernel -ErrorAction SilentlyContinue) { Start-Sleep 5 } }
+if ($(ConvertTo-PsLiteral $OemTool.Brand) -eq 'Lenovo') { Start-Sleep 10; `$until = (Get-Date).AddHours(2); while ((Get-Process tvsukernel -ErrorAction SilentlyContinue) -and (Get-Date) -lt `$until) { Start-Sleep 5 } }
 Set-Content -LiteralPath $(ConvertTo-PsLiteral $result) -Value `$c
 "@ -Follow -Plan $plan
     $c = "$(Read-ResultFile $result)".Trim()

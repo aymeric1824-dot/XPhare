@@ -1,8 +1,8 @@
 {
-    "version":  "2026.12.11.2",
+    "version":  "2026.12.11.3",
     "fichier":  "XPhare.ps1",
-    "sha256":  "0FC7D4882672CC18CB0D143C842E6C931B6B76C759651324D4C5E42F0E990AA8",
+    "sha256":  "3E0DFB104F0B86D4EF5103DBE91FC9D144B3628A0C9F30F1648E690C781DCF2E",
     "date":  "2026-12-11",
     "signe":  false,
-    "notes":  "Corrections : sur un poste ou un serveur à plusieurs sessions, XPhare ne ferme plus les programmes des autres utilisateurs (mémoire, navigateurs, Teams, Explorateur) ; Corbeille vidée pour tous les comptes ; reprise et profils protégés d\u0027une coupure pendant l\u0027écriture"
+    "notes":  "Plus d\u0027attente sans fin si Windows ne répond plus, administrateurs du poste toujours lus, historique et mise à jour protégés contre les coupures."
 }
