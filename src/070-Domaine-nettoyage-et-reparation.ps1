@@ -129,6 +129,8 @@ Set-Content -LiteralPath $(ConvertTo-PsLiteral $result) -Value `$out -Encoding U
 $RepairMaxMinutes = 60
 function Repair-System {
     $result = Get-ResultFile 'Reparation'
+    # Date du lancement : une autre correction ne la relance pas d'elle-même pendant 24 h (Get-SystemRepairTry).
+    if (-not $SelfTest) { try { [IO.File]::WriteAllText((Join-Path $LogDir 'XPhare_Reparation_systeme.txt'), (Get-Date).ToString('s')) } catch { Write-Log "Réparation système non notée : $($_.Exception.Message)" 'WARN' } }
     Write-Log "  Réparation en cours (10 à 30 minutes, $RepairMaxMinutes au plus par étape, suivi dans « En cours »)…"
     $code = Invoke-Elevated @"
 `$Host.UI.RawUI.WindowTitle = 'XPhare · Réparation système'

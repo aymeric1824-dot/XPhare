@@ -126,6 +126,22 @@ function ConvertTo-EventRows($Events, $Known, [string[]]$Ignore, [int]$Days = 7,
     @($sorted + @($unknown | Sort-Object Count -Descending | Select-Object -First $MaxUnknown | ForEach-Object Row))
 }
 
+# Installations de « Microsoft GameInput » et « Xbox Service » en échec : une seule ligne, avec leur vraie cause (Gaming
+# Services les relance à chaque démarrage). Gaming Services retiré depuis : ces erreurs ne concernent plus le poste.
+function Merge-GamingRows($Rows, [bool]$HasGaming) {
+    $hit = @($Rows | Where-Object { "$($_.Id)" -match '^(evt-msiinstaller|rel-inst-)' -and "$($_.FixArg)" -match '^(Microsoft GameInput|Xbox Service|Gaming Services)$' })
+    if (-not $hit.Count) { return $Rows }
+    $keep = @($Rows | Where-Object { $hit -notcontains $_ })
+    if (-not $HasGaming) { return $keep }
+    $n = [int](@($hit | ForEach-Object { if ("$($_.Detail)" -match '^(\d+) ') { [int]$Matches[1] } }) | Measure-Object -Maximum).Maximum
+    $last = @($hit | Where-Object { $_.PSObject.Properties['LastSeen'] } | ForEach-Object LastSeen | Sort-Object -Descending)[0]
+    $names = @($hit | ForEach-Object FixArg | Sort-Object -Unique) -join ' et '
+    $r = New-DiagRow 'Gaming Services (Xbox) : installation en échec' 'warn' "$n fois en 7 jours$(if ($last) { ', dernier le {0:dd/MM à HH:mm}' -f $last }) · Gaming Services relance l'installation de $names à chaque démarrage et elle échoue · sans effet hors des jeux Xbox" 'GamingRepair' 'evt-gaming'
+    $r | Add-Member NoteProperty Solution 'les désinstaller ne sert à rien, Gaming Services recommence : réparer si quelqu''un joue avec l''application Xbox, sinon retirer Gaming Services (le bouton demande lequel)'
+    if ($last) { $r | Add-Member NoteProperty LastSeen $last }
+    @($keep) + $r
+}
+
 # Lignes des services (cible FixArg) comparées aux services du poste (Name, DisplayName, PathName) : service
 # supprimé depuis → « OK » ; programme absent → désactiver le service ; service de Windows → la réparation système suit.
 function Update-ServiceRows($Rows, $Services, [string]$WinDir = $env:windir, [scriptblock]$Exists = { param($f) Test-Path -LiteralPath $f }) {
@@ -249,7 +265,7 @@ function Get-DiagJournals {
         else { [void]$rows.Add((New-DiagRow 'Historique de fiabilité · 30 jours' 'ok' 'Aucun plantage de logiciel ni installation échouée')) }
     }
     catch { [void]$rows.Add((New-DiagRow 'Historique de fiabilité · 30 jours' 'ok' 'Historique illisible sur ce poste (service de fiabilité désactivé)')) }
-    $rows
+    Merge-GamingRows @($rows) ([bool](Get-Service GamingServices -ErrorAction SilentlyContinue))
 }
 
 # --- Windows et sauvegarde.

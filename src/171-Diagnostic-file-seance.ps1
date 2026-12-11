@@ -1,4 +1,4 @@
-#region Corrections : tout corriger, tout arrêter, nouvelle analyse groupée, espaces réutilisés, compte rendu de séance
+﻿#region Corrections : tout corriger, tout arrêter, nouvelle analyse groupée, espaces réutilisés, compte rendu de séance
 
 # --- Espaces d'exécution des corrections administrateur : préparés une fois, réutilisés (au plus $DiagMaxParallel libres).
 # Refaits si les fonctions remplacées changent (autotest : script administrateur simulé).
@@ -124,7 +124,7 @@ function Get-BulkFixList([string]$Theme) {
             # Point sans correction précise : réparation automatique du thème, une fois par thème.
             if (-not $fix) {
                 $manual = $r.PSObject.Properties['Manual'] -and $r.Manual
-                if ($auto -or $manual -or "$($r.Id)" -like 'cat-*' -or -not @(Get-AutoRepairSteps $k).Count) { continue }
+                if ($auto -or $manual -or "$($r.Detail)" -match 'le service tourne de nouveau' -or "$($r.Id)" -like 'cat-*' -or -not @(Get-AutoRepairSteps $k).Count) { continue }
                 $fix = 'AutoRepair'; $auto = $true
             }
             if (-not $DiagFixes.Contains($fix) -or (Get-FixKind $fix) -eq 'open') { continue }

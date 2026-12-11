@@ -381,7 +381,7 @@ function New-CheckRow($Check, [string]$Theme, [switch]$NoFix) {
     if ($fix -and $DiagFixes.Contains($fix) -and $DiagFixes[$fix].NeedsArg -and -not $arg) { $fix = $null }
     # Aucune correction précise : réparation automatique du thème (étapes sûres dans l'ordre), sauf action matérielle.
     $manual = $Check.PSObject.Properties['Manual'] -and $Check.Manual
-    if (-not $fix -and $state -ne 'ok' -and -not $manual -and "$($Check.Id)" -notlike 'cat-*' -and @(Get-AutoRepairSteps $Theme).Count) { $fix = 'AutoRepair' }
+    if (-not $fix -and $state -ne 'ok' -and -not $manual -and "$($Check.Detail)" -notmatch 'le service tourne de nouveau' -and "$($Check.Id)" -notlike 'cat-*' -and @(Get-AutoRepairSteps $Theme).Count) { $fix = 'AutoRepair' }
     if ($fix -and $DiagFixes.Contains($fix)) {
         $b = $row.FindName('Fix')
         Set-FixButton $b $row.FindName('FixIcon') $row.FindName('FixText') $fix $Theme $arg $Check.Label

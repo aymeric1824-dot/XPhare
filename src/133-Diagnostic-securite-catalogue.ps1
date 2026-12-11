@@ -408,7 +408,7 @@ $DiagThemes = [ordered]@{
                                @('E7E8', 'Test de la mémoire au redémarrage', { Invoke-DiagFix 'MemTest' 'Stability' }),
                                @('E7F4', 'Analyser un autre poste', { Invoke-RemoteDiag })) }
     Events      = @{ Label = 'Journaux et fiabilité'; Glyph = 'E9D9'; Fn = 'Get-DiagJournals'
-                     Needs = 'Get-KnownEvents', 'Get-EventIgnoreList', 'Group-DiagEvents', 'ConvertTo-EventRows', 'ConvertTo-ReliabilityRows', 'Get-CrashAdvice', 'Get-CrashFix', 'Update-ServiceRows'
+                     Needs = 'Get-KnownEvents', 'Get-EventIgnoreList', 'Group-DiagEvents', 'ConvertTo-EventRows', 'ConvertTo-ReliabilityRows', 'Get-CrashAdvice', 'Get-CrashFix', 'Update-ServiceRows', 'Merge-GamingRows'
                      Hint = 'Erreurs des journaux de Windows sur 7 jours expliquées (services, DNS, heure, domaine, TLS, pilotes, disque, Secure Boot…) avec leur solution, erreurs répétées inconnues, et historique de fiabilité : plantages logiciel par logiciel, installations échouées'
                      Tools = @(@('E8A7', 'Observateur d''événements', { Start-Process eventvwr.msc }), @('E8A7', 'Moniteur de fiabilité', { Start-Process perfmon.exe '/rel' })) }
     Key         = @{ Label = 'Clé USB de l''outil'; Glyph = 'E88E'; Fn = 'Get-DiagKey'; Needs = 'Get-KeyToolDirs', 'Test-ToolOnKey'; Manual = $true

@@ -67,10 +67,12 @@ $appPaths = @(@(foreach ($a in $apps) {
         $n = & $norm (& $dirOf (& $exeOf ([Environment]::ExpandEnvironmentVariables("$v") -replace ',-?\d+$', '')))
         if ($n -match '^[a-z]:\\.+' -and $n -notmatch '\\(package cache|installer|installshield installation information)(\\|$)') { $n }
     }
-    # Dossiers déclarés par les produits Windows Installer (beaucoup de MSI n'ont pas de « dossier d'installation »).
-    $msi = Get-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\Folders' -ErrorAction SilentlyContinue
-    if ($msi) { foreach ($v in $msi.GetValueNames()) { $n = & $norm $v; if ($n -match '^[a-z]:\\.+') { $n } } }
-}) | Where-Object { -not (& $isRoot $_) } | Sort-Object -Unique)
+}
+# Dossiers déclarés par les produits Windows Installer (beaucoup de MSI n'ont pas de « dossier d'installation »). Lus une
+# seule fois : relus pour chaque logiciel (des milliers de valeurs), ils prenaient plusieurs minutes.
+$msi = Get-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\Folders' -ErrorAction SilentlyContinue
+if ($msi) { foreach ($v in $msi.GetValueNames()) { $n = & $norm $v; if ($n -match '^[a-z]:\\.+') { $n } } }
+) | Where-Object { -not (& $isRoot $_) } | Sort-Object -Unique)
 $appNames = @($apps | ForEach-Object { & $squash $_.DisplayName } | Where-Object { $_.Length -ge 4 } | Sort-Object -Unique)
 $procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | ForEach-Object { & $norm $_.ExecutablePath } | Where-Object { $_ })
 $svcs = @(@(Get-CimInstance Win32_Service -ErrorAction SilentlyContinue) + @(Get-CimInstance Win32_SystemDriver -ErrorAction SilentlyContinue) | Where-Object PathName |
@@ -127,7 +129,8 @@ while ($true) {
     if ($others.Count -or (Get-BusyReason $parent)) { break }
     $target = $parent
 }
-$item = Get-Item -LiteralPath $target -Force
+$item = Get-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
+if (-not $item) { Exit-Nothing "Dossier $target supprimé entre-temps" }
 $bytes = if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { 0 } else { [double](Get-ChildItem -LiteralPath $target -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum }
 if ($bytes -gt $maxBytes) { Exit-Nothing ("{0} : {1:N1} Go, trop gros pour des restes de logiciel (à vérifier à la main)" -f $target, ($bytes / 1GB)) }
 $t = & $norm $target

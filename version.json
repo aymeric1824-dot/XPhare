@@ -1,8 +1,8 @@
 {
-    "version":  "2026.12.11.7",
+    "version":  "2026.12.11.8",
     "fichier":  "XPhare.ps1",
-    "sha256":  "48B0295BD3E90D2E3B154D203BF3D4480533864ED23852C2D835A6D323255603",
+    "sha256":  "9A116B321E6438B8B19D7690AC31290F2707FCC9BC60A1F75F16FDBA734152C8",
     "date":  "2026-12-11",
     "signe":  false,
-    "notes":  "Impr. écran ouvre la capture depuis l\u0027outil, flèche pour replier chaque partie, étiquette qui suit la correction (en attente, en cours, réparé), redémarrage en attente expliqué (mise à jour et heure), points OK affichés au bon endroit, conseil juste pour la recherche Windows."
+    "notes":  "Reparation systeme une seule fois et en dernier ; Xbox et GameInput : vraie cause corrigee ; une seule fenetre"
 }

@@ -99,6 +99,7 @@ function Request-NextDiagFix([string]$Id, [string]$Theme, [string]$Arg, [string]
     if (-not $next -or -not $DiagFixes.Contains($next)) { return }
     $n = $DiagFixes[$next]
     if ($n.NeedsArg -and -not $Arg) { return }
+    if ($next -eq 'SystemRepair' -and ((Get-SystemRepairTry) -or (Test-DiagJobListed { param($j) $j.Id -eq 'SystemRepair' }) -or ($Bulk -and @($script:DiagNextPending | Where-Object { $_.Next -eq 'SystemRepair' }).Count))) { Write-Log '  Étape suivante « Réparation système » : déjà faite ou déjà prévue, une seule fois'; return }
     # Logiciel désinstallé pendant la séance : plus d'étape suivante sur lui (deux lignes du même logiciel).
     if ($Arg -and (Get-SessionTargetTime $script:DiagRemoved $Arg)) { Write-Log "  Étape suivante « $($n.Label) » sans objet : logiciel déjà désinstallé"; return }
     $leaf = Get-ArgLeaf $Arg

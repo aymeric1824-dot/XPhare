@@ -693,6 +693,40 @@ $script:ElevatedError = $null
         if ("$($fresh.FindName('Fix').ToolTip)" -notmatch 'Modifie le poste') { throw 'effet de la correction absent de l''info-bulle' }
         if ($tool.FindName('FixIcon').Text -eq $fresh.FindName('FixIcon').Text -or "$($tool.FindName('Fix').ToolTip)" -notmatch 'rien n''est modifié') { throw 'outil à ouvrir non distingué d''une correction' }
     }
+    & $step 'Corrections : réparation système une seule fois et en dernier, logiciel installé reconnu, Xbox' {
+        # Une tâche qui occupe tout empêche la file de partir pendant l'essai.
+        $busy = @{ Kind = 'Action'; Name = 'AutoTest'; Groups = @('*') }
+        $try0 = $script:SystemRepairTry
+        $script:SystemRepairTry = $null
+        [void]$script:DiagRunning.Add($busy)
+        try {
+            $r = @((Request-SystemRepairLast 'Services'), (Request-SystemRepairLast 'Events'))
+            Add-DiagJob @{ Kind = 'Fix'; Id = 'SystemRepair'; Theme = 'System'; Arg = ''; Name = 'x'; Quiet = $true }
+            if (($r -join ',') -ne 'en dernier,en dernier' -or @($script:DiagQueue | Where-Object { $_.Id -eq 'SystemRepair' }).Count -ne 1) { throw "réparation système ajoutée plusieurs fois : $($r -join ',')" }
+            $sys = @($script:DiagQueue | Where-Object { $_.Id -eq 'SystemRepair' })[0]
+            $dns = @{ Kind = 'Fix'; Id = 'DnsRenew'; Groups = @('Network'); Lane = $true; Name = 'y' }
+            [void]$script:DiagQueue.Add($dns)
+            $script:DiagRunning.Remove($busy)
+            if ((Test-DiagJobCanStart $sys) -or -not (Test-DiagJobCanStart $dns)) { throw 'la réparation système ne passe pas après les autres corrections' }
+            $script:DiagQueue.Remove($dns)
+            if (-not (Test-DiagJobCanStart $sys)) { throw 'la réparation système ne part pas quand elle est seule' }
+            $script:DiagQueue.Clear(); $script:SystemRepairTry = Get-Date
+            if ((Request-SystemRepairLast 'Services') -ne 'déjà faite' -or $script:DiagQueue.Count) { throw 'réparation système relancée alors qu''elle a déjà tourné' }
+        }
+        finally { $script:DiagQueue.Clear(); $script:DiagRunning.Remove($busy); $script:SystemRepairTry = $try0; $script:SystemRepairThemes = @(); $script:FixState.Clear(); Stop-DiagFollow }
+        # Un seul logiciel correspond au dossier du programme : il doit être reconnu.
+        . ([scriptblock]::Create($AppFinderScript + $MsiCleanScript))
+        . ([scriptblock]::Create("function Get-ItemProperty { [pscustomobject]@{ DisplayName = 'AutoTest Entrée'; UninstallString = 'x' } }; function Get-CimInstance { }"))
+        if ((Find-XApp 'C:\Program Files\AutoTest Entrée\x64\service.exe').DisplayName -ne 'AutoTest Entrée') { throw 'logiciel installé non reconnu par le dossier de son programme' }
+        if ((Find-XApp 'AutoTest Entrée').DisplayName -ne 'AutoTest Entrée') { throw 'logiciel installé non reconnu par son nom' }
+        if ((Get-XMsiPacked '{9F5D508B-EA43-4FA2-B0B6-8158A389442B}') -ne 'B805D5F934AE2AF40B6B18853A9844B2') { throw 'identifiant Windows Installer mal converti' }
+        foreach ($sc in $GamingRepairScript, $GamingRemoveScript, $AppLeftoverScript) { $err = $null; [void][Management.Automation.Language.Parser]::ParseInput($sc, [ref]$null, [ref]$err); if (@($err).Count) { throw "script administrateur invalide : $($err[0].Message)" } }
+        # GameInput et Xbox Service en échec : une seule ligne, plus de « Désinstaller ».
+        $rows = @(foreach ($n in 'Microsoft GameInput', 'Xbox Service', 'Autre') { $x = New-DiagRow "Installation qui échoue : $n" 'err' '18 fois en 7 jours' 'AppUninstall' "evt-msiinstaller-11714-$n"; $x | Add-Member NoteProperty FixArg $n; $x | Add-Member NoteProperty LastSeen (Get-Date); $x })
+        $merged = @(Merge-GamingRows $rows $true)
+        if ($merged.Count -ne 2 -or $merged[1].Fix -ne 'GamingRepair' -or $merged[1].Detail -notmatch '^18 fois') { throw "lignes Xbox : $(($merged | ForEach-Object { "$($_.Label)=$($_.Fix)" }) -join ', ')" }
+        if (@(Merge-GamingRows $rows $false).Count -ne 1) { throw 'lignes Xbox gardées sans Gaming Services' }
+    }
     & $step 'Corrections : tâche devenue inutile ignorée, journal CBS lu depuis la dernière vérification' {
         # Correction en attente sur un logiciel désinstallé pendant la séance : non lancée, notée « plus nécessaire ».
         $script:DiagRemoved['AutoTest_retire.exe'] = Get-Date

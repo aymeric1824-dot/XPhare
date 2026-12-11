@@ -78,6 +78,32 @@ function Get-RowSolution($Row, [string]$Theme) {
     @{ Kind = 'manuel'; Text = 'appliquer la consigne du catalogue du client pour ce point' }
 }
 
+# Dernière réparation système lancée (finie ou arrêtée par le technicien) il y a moins de 24 h, ou $null. Date écrite par
+# Repair-System dans le dossier des journaux : connue aussi d'une autre fenêtre de l'outil, ou après l'avoir relancé.
+$script:SystemRepairTry = $null
+$script:SystemRepairThemes = @()
+function Get-SystemRepairTry {
+    if ($SelfTest) { return $script:SystemRepairTry }
+    $f = Join-Path $LogDir 'XPhare_Reparation_systeme.txt'
+    if (-not (Test-Path -LiteralPath $f)) { return $null }
+    $d = try { [datetime]::Parse((Get-Content -LiteralPath $f -Raw -Encoding UTF8).Trim(), [Globalization.CultureInfo]::InvariantCulture) } catch { return $null }
+    if ($d -gt (Get-Date).AddHours(-24)) { $d }
+}
+# Réparation système demandée par une autre correction : une seule dans la file, lancée quand il ne reste plus rien
+# d'autre. Pas relancée si elle a déjà tourné, ou a été arrêtée, depuis moins de 24 h (le bouton reste utilisable).
+function Request-SystemRepairLast([string]$Theme) {
+    $try = Get-SystemRepairTry
+    if ($try) {
+        Write-Log ("  Réparation système déjà lancée le {0:dd/MM à HH:mm} : pas relancée (bouton « Réparation système » pour la refaire)" -f $try)
+        return 'déjà faite'
+    }
+    $script:SystemRepairThemes = @(@($script:SystemRepairThemes) + $Theme | Where-Object { $_ } | Sort-Object -Unique)
+    if (Test-DiagJobListed { param($j) $j.Id -eq 'SystemRepair' }) { Write-Log '  Réparation système déjà prévue à la fin de la file : une seule fois'; return 'en dernier' }
+    Write-Log '  Réparation système : une seule fois, à la fin de la file'
+    $null = Add-DiagJob @{ Kind = 'Fix'; Id = 'SystemRepair'; Theme = $Theme; Arg = ''; RowLabel = ''; Name = $DiagFixes.SystemRepair.Label; Confirmed = $true; Quiet = $true }
+    'en dernier'
+}
+
 # Réparation automatique : une seule confirmation, puis les étapes dans l'ordre ; après chacune, le thème est
 # analysé de nouveau et la réparation s'arrête dès que le point a disparu ou est revenu à « OK ».
 function Invoke-AutoRepair([string]$Theme, [string]$Label) {
@@ -85,7 +111,7 @@ function Invoke-AutoRepair([string]$Theme, [string]$Label) {
     if (-not $steps.Count) { Show-Toast 'Aucune réparation automatique pour ce point' 'info'; return }
     if ((Test-AuditBlocked '« Réparer automatiquement »') -or (Test-RunBusy)) { return }
     $script:LastFixOutcome = 'annulée'
-    $list = ($steps | ForEach-Object { "  • $($DiagFixes[$_].Label)" }) -join "`n"
+    $list = ($steps | ForEach-Object { "  • $($DiagFixes[$_].Label)$(if ($_ -eq 'SystemRepair') { ' (une seule fois, à la fin de la file)' })" }) -join "`n"
     $q = "Réparation automatique$(if ($Label) { " de « $Label »" }), dans l'ordre :`n$list`n`nUn point de restauration est créé avant si la protection du système est active. L'outil s'arrête dès que le problème a disparu ; aucune autre question, sauf avant de supprimer des données ou de redémarrer.`n`nContinuer ?"
     # Lancée par « Tout corriger » : question déjà posée pour toutes les corrections.
     if (-not (Test-BulkAutoRepair $Theme $Label) -and (Show-XMessage $q 'XPhare · Réparer automatiquement' 'YesNo' 'Question') -ne 'Yes') { return }
@@ -94,6 +120,8 @@ function Invoke-AutoRepair([string]$Theme, [string]$Label) {
     $outcomes = New-Object System.Collections.ArrayList
     foreach ($s in $steps) {
         $script:LastFixNoChange = $false
+        # Réparation système (10 à 30 min) : jamais ici, mais une seule fois pour tous les points, à la fin de la file.
+        if ($s -eq 'SystemRepair') { [void]$outcomes.Add("$($DiagFixes[$s].Label) : $(Request-SystemRepairLast $Theme)"); continue }
         # Déjà faite sans erreur dans cette séance (pour un autre point) : la refaire ne changerait rien.
         $done = $script:DiagDone["$s|"]
         if ($done) {
@@ -169,7 +197,8 @@ function Update-CrashRowAfterRepair($Row, [string[]]$Lines) {
         # Plus de bouton sur une ligne réglée ; logiciel retiré depuis (plus aucun programme de désinstallation ne lui
         # correspond, seuls des fichiers restent) : ligne retirée de la liste (Retired), elle ne concerne plus le poste.
         $Row.State = 'ok'; $Row.Fix = $null
-        if (-not (Test-AppInstalled "$($Row.FixArg)")) { $Row | Add-Member NoteProperty Retired $true -Force; return }
+        # (Pas une installation en échec : son logiciel n'a jamais été installé, rien ne dit qu'elle ne recommencera pas.)
+        if ("$($Row.Id)" -notmatch '^(evt-msiinstaller|rel-inst-)' -and -not (Test-AppInstalled "$($Row.FixArg)")) { $Row | Add-Member NoteProperty Retired $true -Force; return }
         $Row.Detail += ' · réparé le {0:dd/MM à HH:mm}, aucun plantage depuis : à surveiller' -f $rep
     }
     else { $Row.Fix = 'AppUninstall'; $Row.Detail += ' · déjà réparé le {0:dd/MM} sans effet : désinstaller' -f $rep }

@@ -46,13 +46,35 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 #region Version publiée
 # Numéro de la version publiée sur GitHub (aaaa.mm.jj, puis .2, .3… pour une deuxième version le même jour).
 # Changé seulement par Publier.ps1, jamais à la main : il est comparé à celui du manifeste en ligne.
-$ReleaseVersion = '2026.12.11.7'
+$ReleaseVersion = '2026.12.11.8'
 # Manifeste de la dernière version publiée (numéro, fichier, empreinte SHA-256), écrit par Publier.ps1.
 # Le catalogue peut en donner un autre (Réglage;MiseAJour;https://…) ou couper la vérification (Réglage;MiseAJour;Non).
 $UpdateManifestUrl = 'https://raw.githubusercontent.com/aymeric1824-dot/XPhare/main/version.json'
 # Clé publique de l'éditeur (RSA) : toute nouvelle version (en ligne ou du dossier commun) doit être signée par la clé
 # privée correspondante, gardée sur le poste de publication. Écrite par Creer-cle-publication.ps1, jamais à la main.
 $UpdatePublicKey = ''
+#endregion
+#region Une seule fenêtre XPhare : deux fenêtres lanceraient les mêmes corrections en double
+# Repère gardé tant que la fenêtre est ouverte. Déjà là au lancement : XPhare est ouvert ailleurs dans cette session
+# (refus d'accès : il l'est en administrateur). Quelques secondes d'attente : une relance ferme l'ancienne fenêtre.
+$script:OneWindow = $null
+function Test-OtherWindow {
+    $new = $false
+    try { $m = New-Object Threading.Mutex($false, 'Local\XPhare_Fenetre', [ref]$new) } catch { return $true }
+    if ($new) { $script:OneWindow = $m; return $false }
+    $m.Dispose()
+    $true
+}
+if (-not $LaunchArgs.Count) {
+    $other = Test-OtherWindow
+    for ($i = 0; $other -and $i -lt 8; $i++) { Start-Sleep -Milliseconds 500; $other = Test-OtherWindow }
+    if ($other) {
+        $a = [Windows.MessageBox]::Show("XPhare est déjà ouvert sur ce poste.`n`nUne deuxième fenêtre relancerait les mêmes corrections en même temps que la première.`n`nL'ouvrir quand même ?", 'XPhare · Déjà ouvert', 'YesNo', 'Warning', 'No')
+        if ("$a" -ne 'Yes') { exit 0 }
+        try { $script:OneWindow = New-Object Threading.Mutex($false, 'Local\XPhare_Fenetre') } catch { $script:OneWindow = $null }
+    }
+}
+elseif ($LaunchArgs -contains '-Panier') { try { $script:OneWindow = New-Object Threading.Mutex($false, 'Local\XPhare_Fenetre') } catch { $script:OneWindow = $null } }
 #endregion
 #region Reprise des anciens noms
 # Seul endroit du code qui cite l'ancien nom de l'outil. Au lancement, ce qu'il avait laissé sous ce nom (fichiers de la
@@ -4156,6 +4178,8 @@ Set-Content -LiteralPath $(ConvertTo-PsLiteral $result) -Value `$out -Encoding U
 $RepairMaxMinutes = 60
 function Repair-System {
     $result = Get-ResultFile 'Reparation'
+    # Date du lancement : une autre correction ne la relance pas d'elle-même pendant 24 h (Get-SystemRepairTry).
+    if (-not $SelfTest) { try { [IO.File]::WriteAllText((Join-Path $LogDir 'XPhare_Reparation_systeme.txt'), (Get-Date).ToString('s')) } catch { Write-Log "Réparation système non notée : $($_.Exception.Message)" 'WARN' } }
     Write-Log "  Réparation en cours (10 à 30 minutes, $RepairMaxMinutes au plus par étape, suivi dans « En cours »)…"
     $code = Invoke-Elevated @"
 `$Host.UI.RawUI.WindowTitle = 'XPhare · Réparation système'
@@ -6810,7 +6834,7 @@ function New-CheckRow($Check, [string]$Theme, [switch]$NoFix) {
     if ($fix -and $DiagFixes.Contains($fix) -and $DiagFixes[$fix].NeedsArg -and -not $arg) { $fix = $null }
     # Aucune correction précise : réparation automatique du thème (étapes sûres dans l'ordre), sauf action matérielle.
     $manual = $Check.PSObject.Properties['Manual'] -and $Check.Manual
-    if (-not $fix -and $state -ne 'ok' -and -not $manual -and "$($Check.Id)" -notlike 'cat-*' -and @(Get-AutoRepairSteps $Theme).Count) { $fix = 'AutoRepair' }
+    if (-not $fix -and $state -ne 'ok' -and -not $manual -and "$($Check.Detail)" -notmatch 'le service tourne de nouveau' -and "$($Check.Id)" -notlike 'cat-*' -and @(Get-AutoRepairSteps $Theme).Count) { $fix = 'AutoRepair' }
     if ($fix -and $DiagFixes.Contains($fix)) {
         $b = $row.FindName('Fix')
         Set-FixButton $b $row.FindName('FixIcon') $row.FindName('FixText') $fix $Theme $arg $Check.Label
@@ -7304,6 +7328,8 @@ function Find-XApp([string]$Target) {
     $script:XAppAmbiguous = $false
     $apps = @(Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and $_.UninstallString })
     $norm = { param($t) ("$t" -replace '[\s_\-\.]', '').ToLower() }
+    # Nom affiché exact : ce logiciel, sans passer par le service ou le programme du même nom.
+    if ($Target -notmatch '\\') { $exact = @($apps | Where-Object { $_.DisplayName -eq $Target }); if ($exact.Count) { return $exact[0] } }
     $root = '^[A-Za-z]:\\(Program Files( \(x86\))?|ProgramData|Users\\[^\\]+\\AppData\\(Local|Roaming)(\\Programs)?)\\?'
     $path = $Target
     if ($Target -notmatch '\\') {
@@ -7348,7 +7374,8 @@ function Find-XApp([string]$Target) {
             $s = $all[$k]
             if ($s.Length -lt 4 -or $s -match $generic) { continue }
             $n = & $norm $s
-            $h = if ($k -eq 0 -and $all.Count -gt 1) { @($apps | Where-Object { (& $norm $_.DisplayName) -match ('^' + [regex]::Escape($n) + '[\dv]*$') }) } else { @($apps | Where-Object { (& $norm $_.DisplayName).Contains($n) }) }
+            # @(if …) : sans lui, un seul résultat sort du « if » sans être une liste, et .Count n'existe plus.
+            $h = @(if ($k -eq 0 -and $all.Count -gt 1) { $apps | Where-Object { (& $norm $_.DisplayName) -match ('^' + [regex]::Escape($n) + '[\dv]*$') } } else { $apps | Where-Object { (& $norm $_.DisplayName).Contains($n) } })
             if ($h.Count -eq 1) { return $h[0] }
             if ($h.Count -gt 1) { $script:XAppAmbiguous = $true; return $null }
         }
@@ -7381,6 +7408,44 @@ function Get-XWinget {
     $w = Get-Command winget.exe -ErrorAction SilentlyContinue
     if ($w) { return $w.Source }
     @(Resolve-Path "$env:ProgramFiles\WindowsApps\Microsoft.DesktopAppInstaller_*_x64__8wekyb3d8bbwe\winget.exe" -ErrorAction SilentlyContinue | Sort-Object Path -Descending | ForEach-Object Path)[0]
+}
+'@
+
+# Produit Windows Installer bloqué (son .msi gardé par Windows a disparu : ni réparation, ni désinstallation, ni mise à
+# jour possible, erreurs 1612, 1714) : son inscription est retirée, comme le fait l'outil de dépannage de Microsoft. Une
+# copie des clés (.reg) est gardée avant dans ProgramData\XPhare\Sauvegardes.
+$MsiCleanScript = @'
+
+function Get-XMsiPacked([string]$Guid) {
+    $g = $Guid.Trim('{}') -split '-'
+    $rev = { param($s) $c = $s.ToCharArray(); [array]::Reverse($c); -join $c }
+    $swap = { param($s) -join @(for ($i = 0; $i -lt $s.Length; $i += 2) { $s[$i + 1]; $s[$i] }) }
+    ((& $rev $g[0]) + (& $rev $g[1]) + (& $rev $g[2]) + (& $swap $g[3]) + (& $swap $g[4])).ToUpper()
+}
+# Le .msi gardé par Windows pour ce produit est-il toujours là ?
+function Test-XMsiCache([string]$Guid) {
+    $lp = (Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\S-1-5-18\Products\$(Get-XMsiPacked $Guid)\InstallProperties" -ErrorAction SilentlyContinue).LocalPackage
+    [bool]($lp -and (Test-Path -LiteralPath $lp))
+}
+function Clear-XMsi([string]$Guid, [string]$Name) {
+    if ($Guid -notmatch '^\{[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}$') { throw "Identifiant Windows Installer invalide : $Guid" }
+    $p = Get-XMsiPacked $Guid
+    $keys = @("HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$Guid", "HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\$Guid",
+              "HKLM\SOFTWARE\Classes\Installer\Products\$p", "HKLM\SOFTWARE\Classes\Installer\Features\$p", "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\S-1-5-18\Products\$p") |
+        Where-Object { Test-Path -LiteralPath "Registry::$_" }
+    $save = Join-Path $env:ProgramData 'XPhare\Sauvegardes'
+    New-Item -ItemType Directory -Path $save -Force | Out-Null
+    $n = 0
+    foreach ($k in $keys) {
+        $n++
+        & reg.exe export $k (Join-Path $save ('{0}_{1:yyyyMMdd_HHmmss}_{2}.reg' -f $p, (Get-Date), $n)) /y | Out-Null
+        if ($LASTEXITCODE) { throw "Sauvegarde de $k impossible (reg.exe : code $LASTEXITCODE) : rien retiré" }
+    }
+    foreach ($k in $keys) { Remove-Item -LiteralPath "Registry::$k" -Recurse -Force -ErrorAction Stop }
+    foreach ($u in 'HKLM:\SOFTWARE\Classes\Installer\UpgradeCodes', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UpgradeCodes') {
+        foreach ($c in @(Get-ChildItem -LiteralPath $u -ErrorAction SilentlyContinue | Where-Object { $_.GetValueNames() -contains $p })) { Remove-ItemProperty -LiteralPath $c.PSPath -Name $p -ErrorAction Stop }
+    }
+    Write-Host "$Name : inscription bloquée retirée ($n clé(s), copie dans $save)"
 }
 '@
 
@@ -7435,7 +7500,7 @@ foreach ($s in $svc) { if ($s.StartMode -ne 'Disabled') { Start-Service -Name $s
 '@
 
 # Désinstaller le logiciel en cause : désinstallation silencieuse si elle existe, sinon celle de l'éditeur.
-$AppUninstallScript = $AppFinderScript + @'
+$AppUninstallScript = $AppFinderScript + $MsiCleanScript + @'
 
 $app = Find-XApp $FixArg
 $svc = Find-XService $FixArg
@@ -7480,7 +7545,13 @@ else {
         $code = $p.ExitCode
     }
 }
-# 1605 / 1614 : Windows Installer ne connaît plus ce produit, mais son entrée reste dans la liste des logiciels.
+# Windows Installer ne connaît plus ce produit (1605, 1614), ou n'a plus son .msi (1612, 1603) : il ne pourra jamais le
+# désinstaller lui-même, son inscription est retirée.
+if ($guid -and "$($app.PSPath)" -notmatch 'HKEY_CURRENT_USER' -and ($code -in 1605, 1614 -or ($code -in 1603, 1612 -and -not (Test-XMsiCache $guid)))) {
+    Write-Host "Windows Installer ne peut plus désinstaller $($app.DisplayName) (code $code)"
+    Clear-XMsi $guid $app.DisplayName
+    $code = 0
+}
 if ($code -in 1605, 1614) { throw "Entrée orpheline : Windows Installer ne connaît plus $($app.DisplayName) (code $code), mais il reste listé. Le retirer avec l'outil Microsoft « Install and Uninstall troubleshooter »" }
 if ($code -notin 0, 3010, 1641) {
     $why = switch ($code) {
@@ -9766,7 +9837,7 @@ function Get-ServiceIssues($Services, [hashtable]$Ctx) {
             & $issue 'stopped' $s 'warn' "Arrêté alors qu'il démarre avec Windows$code" $(if ($inWin) { 'ServiceRestartWin' } else { 'ServiceRestart' }) 'le démarrer ; s''il s''arrête encore, réparer ou mettre à jour le logiciel qui le fournit'
         }
         if ($Ctx.Crashes -and $Ctx.Crashes[$name] -ge 3) {
-            & $issue 'crash' $s 'warn' "Arrêté brutalement $($Ctx.Crashes[$name]) fois en 7 jours" '' 'mettre à jour ou réparer le logiciel qui le fournit ; Observateur d''événements › Système (événements 7031 et 7034) pour l''heure exacte'
+            & $issue 'crash' $s 'warn' "Arrêté brutalement $($Ctx.Crashes[$name]) fois en 7 jours" $(if ($name -eq 'WSearch') { 'SearchReset' } else { '' }) 'mettre à jour ou réparer le logiciel qui le fournit (Recherche Windows : reconstruire l''index) ; Observateur d''événements › Système (événements 7031 et 7034) pour l''heure exacte'
         }
         # Chemin avec espaces sans guillemets : un programme déposé plus haut dans le chemin serait lancé à sa place.
         $raw = "$($s.PathName)".Trim()
@@ -10778,7 +10849,7 @@ $DiagThemes = [ordered]@{
                                @('E7E8', 'Test de la mémoire au redémarrage', { Invoke-DiagFix 'MemTest' 'Stability' }),
                                @('E7F4', 'Analyser un autre poste', { Invoke-RemoteDiag })) }
     Events      = @{ Label = 'Journaux et fiabilité'; Glyph = 'E9D9'; Fn = 'Get-DiagJournals'
-                     Needs = 'Get-KnownEvents', 'Get-EventIgnoreList', 'Group-DiagEvents', 'ConvertTo-EventRows', 'ConvertTo-ReliabilityRows', 'Get-CrashAdvice', 'Get-CrashFix', 'Update-ServiceRows'
+                     Needs = 'Get-KnownEvents', 'Get-EventIgnoreList', 'Group-DiagEvents', 'ConvertTo-EventRows', 'ConvertTo-ReliabilityRows', 'Get-CrashAdvice', 'Get-CrashFix', 'Update-ServiceRows', 'Merge-GamingRows'
                      Hint = 'Erreurs des journaux de Windows sur 7 jours expliquées (services, DNS, heure, domaine, TLS, pilotes, disque, Secure Boot…) avec leur solution, erreurs répétées inconnues, et historique de fiabilité : plantages logiciel par logiciel, installations échouées'
                      Tools = @(@('E8A7', 'Observateur d''événements', { Start-Process eventvwr.msc }), @('E8A7', 'Moniteur de fiabilité', { Start-Process perfmon.exe '/rel' })) }
     Key         = @{ Label = 'Clé USB de l''outil'; Glyph = 'E88E'; Fn = 'Get-DiagKey'; Needs = 'Get-KeyToolDirs', 'Test-ToolOnKey'; Manual = $true
@@ -11321,6 +11392,22 @@ function ConvertTo-EventRows($Events, $Known, [string[]]$Ignore, [int]$Days = 7,
     @($sorted + @($unknown | Sort-Object Count -Descending | Select-Object -First $MaxUnknown | ForEach-Object Row))
 }
 
+# Installations de « Microsoft GameInput » et « Xbox Service » en échec : une seule ligne, avec leur vraie cause (Gaming
+# Services les relance à chaque démarrage). Gaming Services retiré depuis : ces erreurs ne concernent plus le poste.
+function Merge-GamingRows($Rows, [bool]$HasGaming) {
+    $hit = @($Rows | Where-Object { "$($_.Id)" -match '^(evt-msiinstaller|rel-inst-)' -and "$($_.FixArg)" -match '^(Microsoft GameInput|Xbox Service|Gaming Services)$' })
+    if (-not $hit.Count) { return $Rows }
+    $keep = @($Rows | Where-Object { $hit -notcontains $_ })
+    if (-not $HasGaming) { return $keep }
+    $n = [int](@($hit | ForEach-Object { if ("$($_.Detail)" -match '^(\d+) ') { [int]$Matches[1] } }) | Measure-Object -Maximum).Maximum
+    $last = @($hit | Where-Object { $_.PSObject.Properties['LastSeen'] } | ForEach-Object LastSeen | Sort-Object -Descending)[0]
+    $names = @($hit | ForEach-Object FixArg | Sort-Object -Unique) -join ' et '
+    $r = New-DiagRow 'Gaming Services (Xbox) : installation en échec' 'warn' "$n fois en 7 jours$(if ($last) { ', dernier le {0:dd/MM à HH:mm}' -f $last }) · Gaming Services relance l'installation de $names à chaque démarrage et elle échoue · sans effet hors des jeux Xbox" 'GamingRepair' 'evt-gaming'
+    $r | Add-Member NoteProperty Solution 'les désinstaller ne sert à rien, Gaming Services recommence : réparer si quelqu''un joue avec l''application Xbox, sinon retirer Gaming Services (le bouton demande lequel)'
+    if ($last) { $r | Add-Member NoteProperty LastSeen $last }
+    @($keep) + $r
+}
+
 # Lignes des services (cible FixArg) comparées aux services du poste (Name, DisplayName, PathName) : service
 # supprimé depuis → « OK » ; programme absent → désactiver le service ; service de Windows → la réparation système suit.
 function Update-ServiceRows($Rows, $Services, [string]$WinDir = $env:windir, [scriptblock]$Exists = { param($f) Test-Path -LiteralPath $f }) {
@@ -11444,7 +11531,7 @@ function Get-DiagJournals {
         else { [void]$rows.Add((New-DiagRow 'Historique de fiabilité · 30 jours' 'ok' 'Aucun plantage de logiciel ni installation échouée')) }
     }
     catch { [void]$rows.Add((New-DiagRow 'Historique de fiabilité · 30 jours' 'ok' 'Historique illisible sur ce poste (service de fiabilité désactivé)')) }
-    $rows
+    Merge-GamingRows @($rows) ([bool](Get-Service GamingServices -ErrorAction SilentlyContinue))
 }
 
 # --- Windows et sauvegarde.
@@ -11711,6 +11798,32 @@ function Get-RowSolution($Row, [string]$Theme) {
     @{ Kind = 'manuel'; Text = 'appliquer la consigne du catalogue du client pour ce point' }
 }
 
+# Dernière réparation système lancée (finie ou arrêtée par le technicien) il y a moins de 24 h, ou $null. Date écrite par
+# Repair-System dans le dossier des journaux : connue aussi d'une autre fenêtre de l'outil, ou après l'avoir relancé.
+$script:SystemRepairTry = $null
+$script:SystemRepairThemes = @()
+function Get-SystemRepairTry {
+    if ($SelfTest) { return $script:SystemRepairTry }
+    $f = Join-Path $LogDir 'XPhare_Reparation_systeme.txt'
+    if (-not (Test-Path -LiteralPath $f)) { return $null }
+    $d = try { [datetime]::Parse((Get-Content -LiteralPath $f -Raw -Encoding UTF8).Trim(), [Globalization.CultureInfo]::InvariantCulture) } catch { return $null }
+    if ($d -gt (Get-Date).AddHours(-24)) { $d }
+}
+# Réparation système demandée par une autre correction : une seule dans la file, lancée quand il ne reste plus rien
+# d'autre. Pas relancée si elle a déjà tourné, ou a été arrêtée, depuis moins de 24 h (le bouton reste utilisable).
+function Request-SystemRepairLast([string]$Theme) {
+    $try = Get-SystemRepairTry
+    if ($try) {
+        Write-Log ("  Réparation système déjà lancée le {0:dd/MM à HH:mm} : pas relancée (bouton « Réparation système » pour la refaire)" -f $try)
+        return 'déjà faite'
+    }
+    $script:SystemRepairThemes = @(@($script:SystemRepairThemes) + $Theme | Where-Object { $_ } | Sort-Object -Unique)
+    if (Test-DiagJobListed { param($j) $j.Id -eq 'SystemRepair' }) { Write-Log '  Réparation système déjà prévue à la fin de la file : une seule fois'; return 'en dernier' }
+    Write-Log '  Réparation système : une seule fois, à la fin de la file'
+    $null = Add-DiagJob @{ Kind = 'Fix'; Id = 'SystemRepair'; Theme = $Theme; Arg = ''; RowLabel = ''; Name = $DiagFixes.SystemRepair.Label; Confirmed = $true; Quiet = $true }
+    'en dernier'
+}
+
 # Réparation automatique : une seule confirmation, puis les étapes dans l'ordre ; après chacune, le thème est
 # analysé de nouveau et la réparation s'arrête dès que le point a disparu ou est revenu à « OK ».
 function Invoke-AutoRepair([string]$Theme, [string]$Label) {
@@ -11718,7 +11831,7 @@ function Invoke-AutoRepair([string]$Theme, [string]$Label) {
     if (-not $steps.Count) { Show-Toast 'Aucune réparation automatique pour ce point' 'info'; return }
     if ((Test-AuditBlocked '« Réparer automatiquement »') -or (Test-RunBusy)) { return }
     $script:LastFixOutcome = 'annulée'
-    $list = ($steps | ForEach-Object { "  • $($DiagFixes[$_].Label)" }) -join "`n"
+    $list = ($steps | ForEach-Object { "  • $($DiagFixes[$_].Label)$(if ($_ -eq 'SystemRepair') { ' (une seule fois, à la fin de la file)' })" }) -join "`n"
     $q = "Réparation automatique$(if ($Label) { " de « $Label »" }), dans l'ordre :`n$list`n`nUn point de restauration est créé avant si la protection du système est active. L'outil s'arrête dès que le problème a disparu ; aucune autre question, sauf avant de supprimer des données ou de redémarrer.`n`nContinuer ?"
     # Lancée par « Tout corriger » : question déjà posée pour toutes les corrections.
     if (-not (Test-BulkAutoRepair $Theme $Label) -and (Show-XMessage $q 'XPhare · Réparer automatiquement' 'YesNo' 'Question') -ne 'Yes') { return }
@@ -11727,6 +11840,8 @@ function Invoke-AutoRepair([string]$Theme, [string]$Label) {
     $outcomes = New-Object System.Collections.ArrayList
     foreach ($s in $steps) {
         $script:LastFixNoChange = $false
+        # Réparation système (10 à 30 min) : jamais ici, mais une seule fois pour tous les points, à la fin de la file.
+        if ($s -eq 'SystemRepair') { [void]$outcomes.Add("$($DiagFixes[$s].Label) : $(Request-SystemRepairLast $Theme)"); continue }
         # Déjà faite sans erreur dans cette séance (pour un autre point) : la refaire ne changerait rien.
         $done = $script:DiagDone["$s|"]
         if ($done) {
@@ -11802,7 +11917,8 @@ function Update-CrashRowAfterRepair($Row, [string[]]$Lines) {
         # Plus de bouton sur une ligne réglée ; logiciel retiré depuis (plus aucun programme de désinstallation ne lui
         # correspond, seuls des fichiers restent) : ligne retirée de la liste (Retired), elle ne concerne plus le poste.
         $Row.State = 'ok'; $Row.Fix = $null
-        if (-not (Test-AppInstalled "$($Row.FixArg)")) { $Row | Add-Member NoteProperty Retired $true -Force; return }
+        # (Pas une installation en échec : son logiciel n'a jamais été installé, rien ne dit qu'elle ne recommencera pas.)
+        if ("$($Row.Id)" -notmatch '^(evt-msiinstaller|rel-inst-)' -and -not (Test-AppInstalled "$($Row.FixArg)")) { $Row | Add-Member NoteProperty Retired $true -Force; return }
         $Row.Detail += ' · réparé le {0:dd/MM à HH:mm}, aucun plantage depuis : à surveiller' -f $rep
     }
     else { $Row.Fix = 'AppUninstall'; $Row.Detail += ' · déjà réparé le {0:dd/MM} sans effet : désinstaller' -f $rep }
@@ -11914,6 +12030,75 @@ function Get-RelaunchCompanions([string]$Target, [string[]]$Installed, [string[]
     }
     @($hits | Where-Object { $_.Name -ne $Target -and -not ($base.Length -ge 4 -and $_.Name -like "*$base*") } | Sort-Object Name -Unique)
 }
+# --- Gaming Services (application Xbox) : à chaque démarrage, il relance l'installation de « Microsoft GameInput » et de
+# « Xbox Service ». Si elle échoue, ces deux noms reviennent dans les journaux ; les désinstaller ne change rien.
+$GamingHelpers = $MsiCleanScript + @'
+
+function Get-XMsiByName([string]$Name) { @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq $Name -and $_.PSChildName -match '^\{[0-9A-Fa-f-]{36}\}$' }) }
+function Invoke-XMsi([string]$Arguments) {
+    $p = Start-Process msiexec.exe "$Arguments /qn /norestart" -PassThru; $null = $p.Handle
+    if (-not $p.WaitForExit(600000)) { throw 'Windows Installer sans réponse depuis 10 min : redémarrer le poste puis relancer' }
+    $p.ExitCode
+}
+'@
+$GamingRepairScript = $GamingHelpers + @'
+
+$pkg = @(Get-AppxPackage -AllUsers -Name Microsoft.GamingServices -ErrorAction SilentlyContinue | Sort-Object { [version]$_.Version } -Descending)[0]
+if (-not $pkg) { Write-Host 'Gaming Services n''est plus installé : plus rien ne relance ces installations'; exit 10 }
+foreach ($a in @(Get-XMsiByName 'Microsoft GameInput')) { if (-not (Test-XMsiCache $a.PSChildName)) { Clear-XMsi $a.PSChildName "$($a.DisplayName) $($a.DisplayVersion)" } }
+$bad = @()
+foreach ($m in @('gameinputredist.msi', 'Microsoft GameInput'), @('XboxService.msi', 'Xbox Service')) {
+    $f = Join-Path $pkg.InstallLocation $m[0]
+    if (-not (Test-Path -LiteralPath $f)) { continue }
+    Write-Host "Installation de $($m[1])…"
+    $code = Invoke-XMsi "/i `"$f`""
+    # Pilote Xbox déjà dans le magasin de Windows : l'installateur de Microsoft prend cette réponse (259) pour un échec.
+    if ($code -eq 1603 -and $m[0] -eq 'XboxService.msi') {
+        $inf = [regex]::Match((& pnputil.exe /enum-drivers) -join "`n", '(?i)(oem\d+\.inf)[^\n]*\n[^\n]*xboxsyntheticdeviceext\.inf')
+        if ($inf.Success) {
+            Write-Host "Pilote Xbox $($inf.Groups[1].Value) retiré, nouvel essai…"
+            & pnputil.exe /delete-driver $inf.Groups[1].Value /uninstall | Out-Null
+            $code = Invoke-XMsi "/i `"$f`""
+        }
+    }
+    # 1638 : une version plus récente est déjà là.
+    if ($code -in 0, 1638, 1641, 3010) { Write-Host "$($m[1]) : installé" } else { Write-Host "$($m[1]) : échec (code $code)"; $bad += "$($m[1]) (code $code)" }
+}
+$svc = Get-Service GameInputRedistService -ErrorAction SilentlyContinue
+if ($svc -and $svc.StartType -eq 'Disabled' -and -not @($bad -like '*GameInput*').Count) { Set-Service -Name GameInputRedistService -StartupType Automatic }
+if ($bad.Count) { throw "$($bad -join ', ') : l'installateur de Microsoft échoue encore. Si personne ne joue sur ce poste avec l'application Xbox, retirer Gaming Services : étape suivante proposée" }
+'@
+$GamingRemoveScript = $GamingHelpers + @'
+
+foreach ($pkg in @(Get-AppxPackage -AllUsers -Name Microsoft.GamingServices -ErrorAction SilentlyContinue)) { Remove-AppxPackage -Package $pkg.PackageFullName -AllUsers -ErrorAction Stop }
+if (@(Get-AppxPackage -AllUsers -Name Microsoft.GamingServices -ErrorAction SilentlyContinue).Count) { throw 'Gaming Services est toujours installé : fermer l''application Xbox, redémarrer puis relancer' }
+Write-Host 'Gaming Services retiré'
+foreach ($n in 'Microsoft GameInput', 'Xbox Service') {
+    foreach ($a in @(Get-XMsiByName $n)) {
+        $g = $a.PSChildName
+        $code = if (Test-XMsiCache $g) { Invoke-XMsi "/x $g" } else { 1612 }
+        if ($code -in 0, 1641, 3010) { Write-Host "$n désinstallé" }
+        elseif ($code -eq 1612 -or -not (Test-XMsiCache $g)) { Clear-XMsi $g $n }
+        else { throw "Gaming Services est retiré, mais la désinstallation de $n a échoué (code $code)" }
+    }
+}
+# Service laissé par un GameInput dont l'inscription était bloquée (pas GameInputSvc, qui fait partie de Windows).
+if ((Get-Service GameInputRedistService -ErrorAction SilentlyContinue) -and -not @(Get-XMsiByName 'Microsoft GameInput').Count) {
+    Stop-Service GameInputRedistService -Force -ErrorAction SilentlyContinue
+    & sc.exe delete GameInputRedistService | Out-Null
+    Write-Host 'Service GameInput Redist retiré'
+}
+'@
+$DiagFixes.GamingRemove = @{ Label = 'Retirer Gaming Services'; Help = 'Retire Gaming Services et Microsoft GameInput : plus rien ne relance leur installation à chaque démarrage'
+    Admin = $GamingRemoveScript; KeepConfirm = $true
+    Confirm = "Gaming Services et Microsoft GameInput vont être retirés.`nLes jeux installés par l'application Xbox (Game Pass, Minecraft…) ne se lanceront plus. L'application Xbox les réinstalle si on en a de nouveau besoin." }
+$DiagFixes.GamingRepair = @{ Label = 'Réparer ou retirer Gaming Services'; Help = 'Répare l''installation de Microsoft GameInput et de Xbox Service, relancée à chaque démarrage par Gaming Services, ou retire Gaming Services'
+    Admin = $GamingRepairScript; Then = 'GamingRemove'
+    Choose = {
+        $q = "Gaming Services (application Xbox) relance à chaque démarrage l'installation de « Microsoft GameInput » et de « Xbox Service », qui échoue. Les désinstaller ne sert à rien : elle recommence.`n`nOUI : réparer (quelqu'un joue sur ce poste avec l'application Xbox, le Game Pass ou Minecraft).`nNON : retirer Gaming Services (ces jeux ne se lanceront plus ; réinstallable depuis l'application Xbox).`n`nRéparer ?"
+        switch (Show-XMessage $q 'XPhare · Gaming Services' 'YesNoCancel' 'Question') { 'Yes' { 'GamingRepair' } 'No' { 'GamingRemove' } }
+    } }
+
 function Request-RelaunchRemoval([string]$Target, [string]$Theme) {
     $installed = @(try { Get-InstalledApps | ForEach-Object { "$($_.Name)" } } catch { })
     $appx = @(try { Get-AppxPackage -ErrorAction Stop | ForEach-Object { "$($_.Name)" } } catch { })
@@ -12053,10 +12238,12 @@ $appPaths = @(@(foreach ($a in $apps) {
         $n = & $norm (& $dirOf (& $exeOf ([Environment]::ExpandEnvironmentVariables("$v") -replace ',-?\d+$', '')))
         if ($n -match '^[a-z]:\\.+' -and $n -notmatch '\\(package cache|installer|installshield installation information)(\\|$)') { $n }
     }
-    # Dossiers déclarés par les produits Windows Installer (beaucoup de MSI n'ont pas de « dossier d'installation »).
-    $msi = Get-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\Folders' -ErrorAction SilentlyContinue
-    if ($msi) { foreach ($v in $msi.GetValueNames()) { $n = & $norm $v; if ($n -match '^[a-z]:\\.+') { $n } } }
-}) | Where-Object { -not (& $isRoot $_) } | Sort-Object -Unique)
+}
+# Dossiers déclarés par les produits Windows Installer (beaucoup de MSI n'ont pas de « dossier d'installation »). Lus une
+# seule fois : relus pour chaque logiciel (des milliers de valeurs), ils prenaient plusieurs minutes.
+$msi = Get-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\Folders' -ErrorAction SilentlyContinue
+if ($msi) { foreach ($v in $msi.GetValueNames()) { $n = & $norm $v; if ($n -match '^[a-z]:\\.+') { $n } } }
+) | Where-Object { -not (& $isRoot $_) } | Sort-Object -Unique)
 $appNames = @($apps | ForEach-Object { & $squash $_.DisplayName } | Where-Object { $_.Length -ge 4 } | Sort-Object -Unique)
 $procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | ForEach-Object { & $norm $_.ExecutablePath } | Where-Object { $_ })
 $svcs = @(@(Get-CimInstance Win32_Service -ErrorAction SilentlyContinue) + @(Get-CimInstance Win32_SystemDriver -ErrorAction SilentlyContinue) | Where-Object PathName |
@@ -12113,7 +12300,8 @@ while ($true) {
     if ($others.Count -or (Get-BusyReason $parent)) { break }
     $target = $parent
 }
-$item = Get-Item -LiteralPath $target -Force
+$item = Get-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
+if (-not $item) { Exit-Nothing "Dossier $target supprimé entre-temps" }
 $bytes = if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { 0 } else { [double](Get-ChildItem -LiteralPath $target -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum }
 if ($bytes -gt $maxBytes) { Exit-Nothing ("{0} : {1:N1} Go, trop gros pour des restes de logiciel (à vérifier à la main)" -f $target, ($bytes / 1GB)) }
 $t = & $norm $target
@@ -12748,7 +12936,7 @@ function Get-FixGroups([string]$Id, [string]$Theme) {
     $t = "$Id $($f.Admin) $($f.User)"
     $g = @()
     if ($t -match '(?i)msiexec|winget|AppRepair|AppUninstall|vc_?redist|OfficeRepair|OfficeC2R|\.msi\b|Install-Drivers|pnputil|DriverUpdate') { $g += 'Installer' }
-    if ($t -match '(?i)dism|sfc(\.exe)?\s|/scannow|chkdsk|Repair-Volume|Optimize-Volume|RestoreHealth|SoftwareDistribution|catroot2') { $g += 'System' }
+    if ($t -match '(?i)Repair-System|dism|sfc(\.exe)?\s|/scannow|chkdsk|Repair-Volume|Optimize-Volume|RestoreHealth|SoftwareDistribution|catroot2') { $g += 'System' }
     if ($t -match '(?i)netsh|winsock|Reset-Net|ipconfig') { $g += 'Network' }
     $p = Get-FixProtection $Id
     if ($p -and $p.Restore) { $g += 'Restore' }
@@ -12770,7 +12958,14 @@ function Invoke-DiagFix([string]$Id, [string]$Theme, [string]$Arg, [string]$RowL
         Show-Toast "« $name » est déjà en cours ou dans la file d'attente" 'info'; return
     }
     # Question posée au clic, pas quand la correction démarre (plus de question au milieu d'une autre action).
-    if ($Id -ne 'AutoRepair' -and -not (Confirm-DiagFix $Id $Arg $name)) { return }
+    if ($f.Choose) {
+        if ((Test-AuditBlocked "« $($f.Label) »") -or (Test-RunBusy)) { return }
+        $Id = & $f.Choose
+        if (-not $Id) { return }
+        $f = $DiagFixes[$Id]; $name = $f.Label
+        if (Test-DiagJobListed { param($j) $j.Id -eq $Id }) { Show-Toast "« $name » est déjà en cours ou dans la file d'attente" 'info'; return }
+    }
+    elseif ($Id -ne 'AutoRepair' -and -not (Confirm-DiagFix $Id $Arg $name)) { return }
     Add-DiagJob @{ Kind = 'Fix'; Id = $Id; Theme = $Theme; Arg = $Arg; RowLabel = $RowLabel; Name = $name; Confirmed = $Id -ne 'AutoRepair' }
 }
 
@@ -12794,6 +12989,11 @@ function Test-DiagJobListed([scriptblock]$Match) {
 
 # Ajout à la file, puis démarrage tout de suite si les règles le permettent.
 function Add-DiagJob([hashtable]$Job, [switch]$First) {
+    # Réparation système : une seule dans la file, et toujours la dernière.
+    if ($Job.Kind -eq 'Fix' -and $Job.Id -eq 'SystemRepair') {
+        if (Test-DiagJobListed { param($j) $j.Id -eq 'SystemRepair' }) { Write-Log '  Réparation système déjà prévue ou en cours : pas ajoutée une deuxième fois'; return }
+        $Job.Last = $true; $First = $false
+    }
     $script:DiagJobSeq++
     $Job.Seq = $script:DiagJobSeq
     $Job.QueuedAt = Get-Date
@@ -12825,6 +13025,8 @@ function Test-DiagJobCanStart([hashtable]$Job) {
     if ($Job.Groups -contains '*' -and $running.Count) { return $false }
     if (-not $Job.Lane -and $script:DiagUiActive) { return $false }
     foreach ($g in $Job.Groups) { if (@($running | Where-Object { $_.Groups -contains $g }).Count) { return $false } }
+    # Réparation système : après toutes les autres, seules celles qui redémarrent le poste passent ensuite.
+    if ($Job.Last -and ($running.Count -or @($script:DiagQueue | Where-Object { -not $_.Last -and -not $_.Reboot }).Count)) { return $false }
     if ($Job.Reboot -and ($running.Count -or @($script:DiagQueue | Where-Object { -not $_.Reboot }).Count)) { return $false }
     $true
 }
@@ -12853,6 +13055,8 @@ function Invoke-DiagSchedule {
         do {
             $script:DiagScheduleAgain = $false
             $ui = $null
+            # Plus que la réparation système : étapes suivantes de « Tout corriger » proposées avant elle.
+            if ($script:DiagNextPending.Count -and $script:DiagQueue.Count -and -not $script:DiagRunning.Count -and -not @($script:DiagQueue | Where-Object { -not $_.Last -and -not $_.Reboot }).Count) { [void](Request-DiagPendingNext) }
             foreach ($j in @($script:DiagQueue)) {
                 if ($script:DiagRunning.Count -ge $DiagMaxParallel) { break }
                 $why = Get-DiagJobObsolete $j
@@ -13015,6 +13219,8 @@ function Complete-DiagFixRun($Run, $Code, $Text, [string]$Err) {
     }
     catch {
         $text = $_.Exception.Message
+        # Installation en échec d'un logiciel qui n'est pas là : rien n'a été réglé, ce n'est pas une réussite.
+        if ("$($Run.RowLabel)" -match '^Installation (qui échoue|échouée)' -and $text -match 'Aucun logiciel installé ne correspond|introuvable \(logiciel désinstallé') { $text = "« $Arg » n'est pas installé : c'est son installation, relancée par un autre logiciel, qui échoue. Rien à désinstaller : chercher quel logiciel la relance" }
         # Cible disparue : service supprimé, ou plus rien à désinstaller. Pas pour « Réparer le logiciel » : « aucun logiciel
         # ne correspond » y désigne souvent un composant de Windows, et l'étape suivante doit être proposée.
         # Seulement pour les corrections de logiciel : « Service introuvable (logiciel désinstallé ?) » d'un correctif de
@@ -13078,6 +13284,8 @@ function Complete-DiagFixRun($Run, $Code, $Text, [string]$Err) {
             if (-not $noChange) { foreach ($p in $pending) { Save-RowFix $Theme $p.Label } }
             foreach ($p in $pending) { $k = "$Theme|$($p.Label)"; $script:DiagTried[$k] = @(@($script:DiagTried[$k]) + $Id | Where-Object { $_ } | Sort-Object -Unique) }
         }
+        # Réparation système demandée par plusieurs thèmes : tous relus.
+        if ($Id -eq 'SystemRepair') { foreach ($o in @($script:SystemRepairThemes | Where-Object { $_ -ne $Theme })) { Add-DiagRecheck $o $Id $failed @() $true }; $script:SystemRepairThemes = @() }
         # Fichiers restants : aucun point du thème à relire (la ligne a déjà disparu), pas de nouvelle analyse.
         if ($Id -notlike 'AppLeftovers*') { Add-DiagRecheck $Theme $Id $failed $pending ([bool]$f.NoLearn) }
     }
@@ -13186,6 +13394,7 @@ function Request-NextDiagFix([string]$Id, [string]$Theme, [string]$Arg, [string]
     if (-not $next -or -not $DiagFixes.Contains($next)) { return }
     $n = $DiagFixes[$next]
     if ($n.NeedsArg -and -not $Arg) { return }
+    if ($next -eq 'SystemRepair' -and ((Get-SystemRepairTry) -or (Test-DiagJobListed { param($j) $j.Id -eq 'SystemRepair' }) -or ($Bulk -and @($script:DiagNextPending | Where-Object { $_.Next -eq 'SystemRepair' }).Count))) { Write-Log '  Étape suivante « Réparation système » : déjà faite ou déjà prévue, une seule fois'; return }
     # Logiciel désinstallé pendant la séance : plus d'étape suivante sur lui (deux lignes du même logiciel).
     if ($Arg -and (Get-SessionTargetTime $script:DiagRemoved $Arg)) { Write-Log "  Étape suivante « $($n.Label) » sans objet : logiciel déjà désinstallé"; return }
     $leaf = Get-ArgLeaf $Arg
@@ -13610,7 +13819,7 @@ function Get-BulkFixList([string]$Theme) {
             # Point sans correction précise : réparation automatique du thème, une fois par thème.
             if (-not $fix) {
                 $manual = $r.PSObject.Properties['Manual'] -and $r.Manual
-                if ($auto -or $manual -or "$($r.Id)" -like 'cat-*' -or -not @(Get-AutoRepairSteps $k).Count) { continue }
+                if ($auto -or $manual -or "$($r.Detail)" -match 'le service tourne de nouveau' -or "$($r.Id)" -like 'cat-*' -or -not @(Get-AutoRepairSteps $k).Count) { continue }
                 $fix = 'AutoRepair'; $auto = $true
             }
             if (-not $DiagFixes.Contains($fix) -or (Get-FixKind $fix) -eq 'open') { continue }
@@ -20133,6 +20342,40 @@ $script:ElevatedError = $null
         if ("$($fresh.FindName('Fix').ToolTip)" -notmatch 'Modifie le poste') { throw 'effet de la correction absent de l''info-bulle' }
         if ($tool.FindName('FixIcon').Text -eq $fresh.FindName('FixIcon').Text -or "$($tool.FindName('Fix').ToolTip)" -notmatch 'rien n''est modifié') { throw 'outil à ouvrir non distingué d''une correction' }
     }
+    & $step 'Corrections : réparation système une seule fois et en dernier, logiciel installé reconnu, Xbox' {
+        # Une tâche qui occupe tout empêche la file de partir pendant l'essai.
+        $busy = @{ Kind = 'Action'; Name = 'AutoTest'; Groups = @('*') }
+        $try0 = $script:SystemRepairTry
+        $script:SystemRepairTry = $null
+        [void]$script:DiagRunning.Add($busy)
+        try {
+            $r = @((Request-SystemRepairLast 'Services'), (Request-SystemRepairLast 'Events'))
+            Add-DiagJob @{ Kind = 'Fix'; Id = 'SystemRepair'; Theme = 'System'; Arg = ''; Name = 'x'; Quiet = $true }
+            if (($r -join ',') -ne 'en dernier,en dernier' -or @($script:DiagQueue | Where-Object { $_.Id -eq 'SystemRepair' }).Count -ne 1) { throw "réparation système ajoutée plusieurs fois : $($r -join ',')" }
+            $sys = @($script:DiagQueue | Where-Object { $_.Id -eq 'SystemRepair' })[0]
+            $dns = @{ Kind = 'Fix'; Id = 'DnsRenew'; Groups = @('Network'); Lane = $true; Name = 'y' }
+            [void]$script:DiagQueue.Add($dns)
+            $script:DiagRunning.Remove($busy)
+            if ((Test-DiagJobCanStart $sys) -or -not (Test-DiagJobCanStart $dns)) { throw 'la réparation système ne passe pas après les autres corrections' }
+            $script:DiagQueue.Remove($dns)
+            if (-not (Test-DiagJobCanStart $sys)) { throw 'la réparation système ne part pas quand elle est seule' }
+            $script:DiagQueue.Clear(); $script:SystemRepairTry = Get-Date
+            if ((Request-SystemRepairLast 'Services') -ne 'déjà faite' -or $script:DiagQueue.Count) { throw 'réparation système relancée alors qu''elle a déjà tourné' }
+        }
+        finally { $script:DiagQueue.Clear(); $script:DiagRunning.Remove($busy); $script:SystemRepairTry = $try0; $script:SystemRepairThemes = @(); $script:FixState.Clear(); Stop-DiagFollow }
+        # Un seul logiciel correspond au dossier du programme : il doit être reconnu.
+        . ([scriptblock]::Create($AppFinderScript + $MsiCleanScript))
+        . ([scriptblock]::Create("function Get-ItemProperty { [pscustomobject]@{ DisplayName = 'AutoTest Entrée'; UninstallString = 'x' } }; function Get-CimInstance { }"))
+        if ((Find-XApp 'C:\Program Files\AutoTest Entrée\x64\service.exe').DisplayName -ne 'AutoTest Entrée') { throw 'logiciel installé non reconnu par le dossier de son programme' }
+        if ((Find-XApp 'AutoTest Entrée').DisplayName -ne 'AutoTest Entrée') { throw 'logiciel installé non reconnu par son nom' }
+        if ((Get-XMsiPacked '{9F5D508B-EA43-4FA2-B0B6-8158A389442B}') -ne 'B805D5F934AE2AF40B6B18853A9844B2') { throw 'identifiant Windows Installer mal converti' }
+        foreach ($sc in $GamingRepairScript, $GamingRemoveScript, $AppLeftoverScript) { $err = $null; [void][Management.Automation.Language.Parser]::ParseInput($sc, [ref]$null, [ref]$err); if (@($err).Count) { throw "script administrateur invalide : $($err[0].Message)" } }
+        # GameInput et Xbox Service en échec : une seule ligne, plus de « Désinstaller ».
+        $rows = @(foreach ($n in 'Microsoft GameInput', 'Xbox Service', 'Autre') { $x = New-DiagRow "Installation qui échoue : $n" 'err' '18 fois en 7 jours' 'AppUninstall' "evt-msiinstaller-11714-$n"; $x | Add-Member NoteProperty FixArg $n; $x | Add-Member NoteProperty LastSeen (Get-Date); $x })
+        $merged = @(Merge-GamingRows $rows $true)
+        if ($merged.Count -ne 2 -or $merged[1].Fix -ne 'GamingRepair' -or $merged[1].Detail -notmatch '^18 fois') { throw "lignes Xbox : $(($merged | ForEach-Object { "$($_.Label)=$($_.Fix)" }) -join ', ')" }
+        if (@(Merge-GamingRows $rows $false).Count -ne 1) { throw 'lignes Xbox gardées sans Gaming Services' }
+    }
     & $step 'Corrections : tâche devenue inutile ignorée, journal CBS lu depuis la dernière vérification' {
         # Correction en attente sur un logiciel désinstallé pendant la séance : non lancée, notée « plus nécessaire ».
         $script:DiagRemoved['AutoTest_retire.exe'] = Get-Date
@@ -26059,6 +26302,11 @@ $Window.Add_Closing({
         Show-Toast 'Installation en cours : patientez avant de fermer' 'warn'
         $e.Cancel = $true
         return
+    }
+    # Corrections en cours ou en attente : elles seraient coupées au milieu.
+    if (-not $SelfTest -and ($script:DiagRunning.Count -or $script:DiagQueue.Count)) {
+        $a = Show-XMessage "$($script:DiagRunning.Count) correction(s) en cours et $($script:DiagQueue.Count) en attente : fermer l'outil les arrête.`n`nFermer quand même ?" 'XPhare · Corrections en cours' 'YesNo' 'Warning'
+        if ($a -ne 'Yes') { $e.Cancel = $true; return }
     }
     # Surveillance du réseau en cours : elle s'arrêterait avec l'outil.
     if ($script:Mon -and -not $script:Mon.Completed) {

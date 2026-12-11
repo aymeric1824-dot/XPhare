@@ -1,4 +1,4 @@
-#region Diagnostic : services (postes et serveurs)
+﻿#region Diagnostic : services (postes et serveurs)
 # Services de Windows indispensables, avec leur démarrage par défaut (remis par la correction ServiceEnable).
 # Level : gravité s'il est désactivé ; Server / Client : seulement sur ce type de machine ; Domain : seulement dans un
 # domaine ; ModeDc : démarrage par défaut sur un contrôleur de domaine. Les services déjà vus par un autre thème
@@ -84,7 +84,7 @@ function Get-ServiceIssues($Services, [hashtable]$Ctx) {
             & $issue 'stopped' $s 'warn' "Arrêté alors qu'il démarre avec Windows$code" $(if ($inWin) { 'ServiceRestartWin' } else { 'ServiceRestart' }) 'le démarrer ; s''il s''arrête encore, réparer ou mettre à jour le logiciel qui le fournit'
         }
         if ($Ctx.Crashes -and $Ctx.Crashes[$name] -ge 3) {
-            & $issue 'crash' $s 'warn' "Arrêté brutalement $($Ctx.Crashes[$name]) fois en 7 jours" '' 'mettre à jour ou réparer le logiciel qui le fournit ; Observateur d''événements › Système (événements 7031 et 7034) pour l''heure exacte'
+            & $issue 'crash' $s 'warn' "Arrêté brutalement $($Ctx.Crashes[$name]) fois en 7 jours" $(if ($name -eq 'WSearch') { 'SearchReset' } else { '' }) 'mettre à jour ou réparer le logiciel qui le fournit (Recherche Windows : reconstruire l''index) ; Observateur d''événements › Système (événements 7031 et 7034) pour l''heure exacte'
         }
         # Chemin avec espaces sans guillemets : un programme déposé plus haut dans le chemin serait lancé à sa place.
         $raw = "$($s.PathName)".Trim()

@@ -161,7 +161,7 @@ function Get-FixGroups([string]$Id, [string]$Theme) {
     $t = "$Id $($f.Admin) $($f.User)"
     $g = @()
     if ($t -match '(?i)msiexec|winget|AppRepair|AppUninstall|vc_?redist|OfficeRepair|OfficeC2R|\.msi\b|Install-Drivers|pnputil|DriverUpdate') { $g += 'Installer' }
-    if ($t -match '(?i)dism|sfc(\.exe)?\s|/scannow|chkdsk|Repair-Volume|Optimize-Volume|RestoreHealth|SoftwareDistribution|catroot2') { $g += 'System' }
+    if ($t -match '(?i)Repair-System|dism|sfc(\.exe)?\s|/scannow|chkdsk|Repair-Volume|Optimize-Volume|RestoreHealth|SoftwareDistribution|catroot2') { $g += 'System' }
     if ($t -match '(?i)netsh|winsock|Reset-Net|ipconfig') { $g += 'Network' }
     $p = Get-FixProtection $Id
     if ($p -and $p.Restore) { $g += 'Restore' }
@@ -183,7 +183,14 @@ function Invoke-DiagFix([string]$Id, [string]$Theme, [string]$Arg, [string]$RowL
         Show-Toast "« $name » est déjà en cours ou dans la file d'attente" 'info'; return
     }
     # Question posée au clic, pas quand la correction démarre (plus de question au milieu d'une autre action).
-    if ($Id -ne 'AutoRepair' -and -not (Confirm-DiagFix $Id $Arg $name)) { return }
+    if ($f.Choose) {
+        if ((Test-AuditBlocked "« $($f.Label) »") -or (Test-RunBusy)) { return }
+        $Id = & $f.Choose
+        if (-not $Id) { return }
+        $f = $DiagFixes[$Id]; $name = $f.Label
+        if (Test-DiagJobListed { param($j) $j.Id -eq $Id }) { Show-Toast "« $name » est déjà en cours ou dans la file d'attente" 'info'; return }
+    }
+    elseif ($Id -ne 'AutoRepair' -and -not (Confirm-DiagFix $Id $Arg $name)) { return }
     Add-DiagJob @{ Kind = 'Fix'; Id = $Id; Theme = $Theme; Arg = $Arg; RowLabel = $RowLabel; Name = $name; Confirmed = $Id -ne 'AutoRepair' }
 }
 
@@ -207,6 +214,11 @@ function Test-DiagJobListed([scriptblock]$Match) {
 
 # Ajout à la file, puis démarrage tout de suite si les règles le permettent.
 function Add-DiagJob([hashtable]$Job, [switch]$First) {
+    # Réparation système : une seule dans la file, et toujours la dernière.
+    if ($Job.Kind -eq 'Fix' -and $Job.Id -eq 'SystemRepair') {
+        if (Test-DiagJobListed { param($j) $j.Id -eq 'SystemRepair' }) { Write-Log '  Réparation système déjà prévue ou en cours : pas ajoutée une deuxième fois'; return }
+        $Job.Last = $true; $First = $false
+    }
     $script:DiagJobSeq++
     $Job.Seq = $script:DiagJobSeq
     $Job.QueuedAt = Get-Date
@@ -238,6 +250,8 @@ function Test-DiagJobCanStart([hashtable]$Job) {
     if ($Job.Groups -contains '*' -and $running.Count) { return $false }
     if (-not $Job.Lane -and $script:DiagUiActive) { return $false }
     foreach ($g in $Job.Groups) { if (@($running | Where-Object { $_.Groups -contains $g }).Count) { return $false } }
+    # Réparation système : après toutes les autres, seules celles qui redémarrent le poste passent ensuite.
+    if ($Job.Last -and ($running.Count -or @($script:DiagQueue | Where-Object { -not $_.Last -and -not $_.Reboot }).Count)) { return $false }
     if ($Job.Reboot -and ($running.Count -or @($script:DiagQueue | Where-Object { -not $_.Reboot }).Count)) { return $false }
     $true
 }
@@ -266,6 +280,8 @@ function Invoke-DiagSchedule {
         do {
             $script:DiagScheduleAgain = $false
             $ui = $null
+            # Plus que la réparation système : étapes suivantes de « Tout corriger » proposées avant elle.
+            if ($script:DiagNextPending.Count -and $script:DiagQueue.Count -and -not $script:DiagRunning.Count -and -not @($script:DiagQueue | Where-Object { -not $_.Last -and -not $_.Reboot }).Count) { [void](Request-DiagPendingNext) }
             foreach ($j in @($script:DiagQueue)) {
                 if ($script:DiagRunning.Count -ge $DiagMaxParallel) { break }
                 $why = Get-DiagJobObsolete $j
@@ -428,6 +444,8 @@ function Complete-DiagFixRun($Run, $Code, $Text, [string]$Err) {
     }
     catch {
         $text = $_.Exception.Message
+        # Installation en échec d'un logiciel qui n'est pas là : rien n'a été réglé, ce n'est pas une réussite.
+        if ("$($Run.RowLabel)" -match '^Installation (qui échoue|échouée)' -and $text -match 'Aucun logiciel installé ne correspond|introuvable \(logiciel désinstallé') { $text = "« $Arg » n'est pas installé : c'est son installation, relancée par un autre logiciel, qui échoue. Rien à désinstaller : chercher quel logiciel la relance" }
         # Cible disparue : service supprimé, ou plus rien à désinstaller. Pas pour « Réparer le logiciel » : « aucun logiciel
         # ne correspond » y désigne souvent un composant de Windows, et l'étape suivante doit être proposée.
         # Seulement pour les corrections de logiciel : « Service introuvable (logiciel désinstallé ?) » d'un correctif de
@@ -491,6 +509,8 @@ function Complete-DiagFixRun($Run, $Code, $Text, [string]$Err) {
             if (-not $noChange) { foreach ($p in $pending) { Save-RowFix $Theme $p.Label } }
             foreach ($p in $pending) { $k = "$Theme|$($p.Label)"; $script:DiagTried[$k] = @(@($script:DiagTried[$k]) + $Id | Where-Object { $_ } | Sort-Object -Unique) }
         }
+        # Réparation système demandée par plusieurs thèmes : tous relus.
+        if ($Id -eq 'SystemRepair') { foreach ($o in @($script:SystemRepairThemes | Where-Object { $_ -ne $Theme })) { Add-DiagRecheck $o $Id $failed @() $true }; $script:SystemRepairThemes = @() }
         # Fichiers restants : aucun point du thème à relire (la ligne a déjà disparu), pas de nouvelle analyse.
         if ($Id -notlike 'AppLeftovers*') { Add-DiagRecheck $Theme $Id $failed $pending ([bool]$f.NoLearn) }
     }

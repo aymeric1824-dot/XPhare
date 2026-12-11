@@ -41,6 +41,8 @@ function Find-XApp([string]$Target) {
     $script:XAppAmbiguous = $false
     $apps = @(Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and $_.UninstallString })
     $norm = { param($t) ("$t" -replace '[\s_\-\.]', '').ToLower() }
+    # Nom affiché exact : ce logiciel, sans passer par le service ou le programme du même nom.
+    if ($Target -notmatch '\\') { $exact = @($apps | Where-Object { $_.DisplayName -eq $Target }); if ($exact.Count) { return $exact[0] } }
     $root = '^[A-Za-z]:\\(Program Files( \(x86\))?|ProgramData|Users\\[^\\]+\\AppData\\(Local|Roaming)(\\Programs)?)\\?'
     $path = $Target
     if ($Target -notmatch '\\') {
@@ -85,7 +87,8 @@ function Find-XApp([string]$Target) {
             $s = $all[$k]
             if ($s.Length -lt 4 -or $s -match $generic) { continue }
             $n = & $norm $s
-            $h = if ($k -eq 0 -and $all.Count -gt 1) { @($apps | Where-Object { (& $norm $_.DisplayName) -match ('^' + [regex]::Escape($n) + '[\dv]*$') }) } else { @($apps | Where-Object { (& $norm $_.DisplayName).Contains($n) }) }
+            # @(if …) : sans lui, un seul résultat sort du « if » sans être une liste, et .Count n'existe plus.
+            $h = @(if ($k -eq 0 -and $all.Count -gt 1) { $apps | Where-Object { (& $norm $_.DisplayName) -match ('^' + [regex]::Escape($n) + '[\dv]*$') } } else { $apps | Where-Object { (& $norm $_.DisplayName).Contains($n) } })
             if ($h.Count -eq 1) { return $h[0] }
             if ($h.Count -gt 1) { $script:XAppAmbiguous = $true; return $null }
         }
@@ -118,6 +121,44 @@ function Get-XWinget {
     $w = Get-Command winget.exe -ErrorAction SilentlyContinue
     if ($w) { return $w.Source }
     @(Resolve-Path "$env:ProgramFiles\WindowsApps\Microsoft.DesktopAppInstaller_*_x64__8wekyb3d8bbwe\winget.exe" -ErrorAction SilentlyContinue | Sort-Object Path -Descending | ForEach-Object Path)[0]
+}
+'@
+
+# Produit Windows Installer bloqué (son .msi gardé par Windows a disparu : ni réparation, ni désinstallation, ni mise à
+# jour possible, erreurs 1612, 1714) : son inscription est retirée, comme le fait l'outil de dépannage de Microsoft. Une
+# copie des clés (.reg) est gardée avant dans ProgramData\XPhare\Sauvegardes.
+$MsiCleanScript = @'
+
+function Get-XMsiPacked([string]$Guid) {
+    $g = $Guid.Trim('{}') -split '-'
+    $rev = { param($s) $c = $s.ToCharArray(); [array]::Reverse($c); -join $c }
+    $swap = { param($s) -join @(for ($i = 0; $i -lt $s.Length; $i += 2) { $s[$i + 1]; $s[$i] }) }
+    ((& $rev $g[0]) + (& $rev $g[1]) + (& $rev $g[2]) + (& $swap $g[3]) + (& $swap $g[4])).ToUpper()
+}
+# Le .msi gardé par Windows pour ce produit est-il toujours là ?
+function Test-XMsiCache([string]$Guid) {
+    $lp = (Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\S-1-5-18\Products\$(Get-XMsiPacked $Guid)\InstallProperties" -ErrorAction SilentlyContinue).LocalPackage
+    [bool]($lp -and (Test-Path -LiteralPath $lp))
+}
+function Clear-XMsi([string]$Guid, [string]$Name) {
+    if ($Guid -notmatch '^\{[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}$') { throw "Identifiant Windows Installer invalide : $Guid" }
+    $p = Get-XMsiPacked $Guid
+    $keys = @("HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$Guid", "HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\$Guid",
+              "HKLM\SOFTWARE\Classes\Installer\Products\$p", "HKLM\SOFTWARE\Classes\Installer\Features\$p", "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\S-1-5-18\Products\$p") |
+        Where-Object { Test-Path -LiteralPath "Registry::$_" }
+    $save = Join-Path $env:ProgramData 'XPhare\Sauvegardes'
+    New-Item -ItemType Directory -Path $save -Force | Out-Null
+    $n = 0
+    foreach ($k in $keys) {
+        $n++
+        & reg.exe export $k (Join-Path $save ('{0}_{1:yyyyMMdd_HHmmss}_{2}.reg' -f $p, (Get-Date), $n)) /y | Out-Null
+        if ($LASTEXITCODE) { throw "Sauvegarde de $k impossible (reg.exe : code $LASTEXITCODE) : rien retiré" }
+    }
+    foreach ($k in $keys) { Remove-Item -LiteralPath "Registry::$k" -Recurse -Force -ErrorAction Stop }
+    foreach ($u in 'HKLM:\SOFTWARE\Classes\Installer\UpgradeCodes', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UpgradeCodes') {
+        foreach ($c in @(Get-ChildItem -LiteralPath $u -ErrorAction SilentlyContinue | Where-Object { $_.GetValueNames() -contains $p })) { Remove-ItemProperty -LiteralPath $c.PSPath -Name $p -ErrorAction Stop }
+    }
+    Write-Host "$Name : inscription bloquée retirée ($n clé(s), copie dans $save)"
 }
 '@
 
@@ -172,7 +213,7 @@ foreach ($s in $svc) { if ($s.StartMode -ne 'Disabled') { Start-Service -Name $s
 '@
 
 # Désinstaller le logiciel en cause : désinstallation silencieuse si elle existe, sinon celle de l'éditeur.
-$AppUninstallScript = $AppFinderScript + @'
+$AppUninstallScript = $AppFinderScript + $MsiCleanScript + @'
 
 $app = Find-XApp $FixArg
 $svc = Find-XService $FixArg
@@ -217,7 +258,13 @@ else {
         $code = $p.ExitCode
     }
 }
-# 1605 / 1614 : Windows Installer ne connaît plus ce produit, mais son entrée reste dans la liste des logiciels.
+# Windows Installer ne connaît plus ce produit (1605, 1614), ou n'a plus son .msi (1612, 1603) : il ne pourra jamais le
+# désinstaller lui-même, son inscription est retirée.
+if ($guid -and "$($app.PSPath)" -notmatch 'HKEY_CURRENT_USER' -and ($code -in 1605, 1614 -or ($code -in 1603, 1612 -and -not (Test-XMsiCache $guid)))) {
+    Write-Host "Windows Installer ne peut plus désinstaller $($app.DisplayName) (code $code)"
+    Clear-XMsi $guid $app.DisplayName
+    $code = 0
+}
 if ($code -in 1605, 1614) { throw "Entrée orpheline : Windows Installer ne connaît plus $($app.DisplayName) (code $code), mais il reste listé. Le retirer avec l'outil Microsoft « Install and Uninstall troubleshooter »" }
 if ($code -notin 0, 3010, 1641) {
     $why = switch ($code) {

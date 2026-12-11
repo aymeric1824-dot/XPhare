@@ -40,6 +40,11 @@ $Window.Add_Closing({
         $e.Cancel = $true
         return
     }
+    # Corrections en cours ou en attente : elles seraient coupées au milieu.
+    if (-not $SelfTest -and ($script:DiagRunning.Count -or $script:DiagQueue.Count)) {
+        $a = Show-XMessage "$($script:DiagRunning.Count) correction(s) en cours et $($script:DiagQueue.Count) en attente : fermer l'outil les arrête.`n`nFermer quand même ?" 'XPhare · Corrections en cours' 'YesNo' 'Warning'
+        if ($a -ne 'Yes') { $e.Cancel = $true; return }
+    }
     # Surveillance du réseau en cours : elle s'arrêterait avec l'outil.
     if ($script:Mon -and -not $script:Mon.Completed) {
         $a = Show-XMessage "Une surveillance du réseau est en cours : fermer l'outil l'arrête.`n`nArrêter la surveillance et fermer ? Les mesures déjà faites et le rapport sont gardés dans les journaux." 'XPhare · Surveillance du réseau' 'YesNo' 'Question'

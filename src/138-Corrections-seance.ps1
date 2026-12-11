@@ -61,6 +61,75 @@ function Get-RelaunchCompanions([string]$Target, [string[]]$Installed, [string[]
     }
     @($hits | Where-Object { $_.Name -ne $Target -and -not ($base.Length -ge 4 -and $_.Name -like "*$base*") } | Sort-Object Name -Unique)
 }
+# --- Gaming Services (application Xbox) : à chaque démarrage, il relance l'installation de « Microsoft GameInput » et de
+# « Xbox Service ». Si elle échoue, ces deux noms reviennent dans les journaux ; les désinstaller ne change rien.
+$GamingHelpers = $MsiCleanScript + @'
+
+function Get-XMsiByName([string]$Name) { @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq $Name -and $_.PSChildName -match '^\{[0-9A-Fa-f-]{36}\}$' }) }
+function Invoke-XMsi([string]$Arguments) {
+    $p = Start-Process msiexec.exe "$Arguments /qn /norestart" -PassThru; $null = $p.Handle
+    if (-not $p.WaitForExit(600000)) { throw 'Windows Installer sans réponse depuis 10 min : redémarrer le poste puis relancer' }
+    $p.ExitCode
+}
+'@
+$GamingRepairScript = $GamingHelpers + @'
+
+$pkg = @(Get-AppxPackage -AllUsers -Name Microsoft.GamingServices -ErrorAction SilentlyContinue | Sort-Object { [version]$_.Version } -Descending)[0]
+if (-not $pkg) { Write-Host 'Gaming Services n''est plus installé : plus rien ne relance ces installations'; exit 10 }
+foreach ($a in @(Get-XMsiByName 'Microsoft GameInput')) { if (-not (Test-XMsiCache $a.PSChildName)) { Clear-XMsi $a.PSChildName "$($a.DisplayName) $($a.DisplayVersion)" } }
+$bad = @()
+foreach ($m in @('gameinputredist.msi', 'Microsoft GameInput'), @('XboxService.msi', 'Xbox Service')) {
+    $f = Join-Path $pkg.InstallLocation $m[0]
+    if (-not (Test-Path -LiteralPath $f)) { continue }
+    Write-Host "Installation de $($m[1])…"
+    $code = Invoke-XMsi "/i `"$f`""
+    # Pilote Xbox déjà dans le magasin de Windows : l'installateur de Microsoft prend cette réponse (259) pour un échec.
+    if ($code -eq 1603 -and $m[0] -eq 'XboxService.msi') {
+        $inf = [regex]::Match((& pnputil.exe /enum-drivers) -join "`n", '(?i)(oem\d+\.inf)[^\n]*\n[^\n]*xboxsyntheticdeviceext\.inf')
+        if ($inf.Success) {
+            Write-Host "Pilote Xbox $($inf.Groups[1].Value) retiré, nouvel essai…"
+            & pnputil.exe /delete-driver $inf.Groups[1].Value /uninstall | Out-Null
+            $code = Invoke-XMsi "/i `"$f`""
+        }
+    }
+    # 1638 : une version plus récente est déjà là.
+    if ($code -in 0, 1638, 1641, 3010) { Write-Host "$($m[1]) : installé" } else { Write-Host "$($m[1]) : échec (code $code)"; $bad += "$($m[1]) (code $code)" }
+}
+$svc = Get-Service GameInputRedistService -ErrorAction SilentlyContinue
+if ($svc -and $svc.StartType -eq 'Disabled' -and -not @($bad -like '*GameInput*').Count) { Set-Service -Name GameInputRedistService -StartupType Automatic }
+if ($bad.Count) { throw "$($bad -join ', ') : l'installateur de Microsoft échoue encore. Si personne ne joue sur ce poste avec l'application Xbox, retirer Gaming Services : étape suivante proposée" }
+'@
+$GamingRemoveScript = $GamingHelpers + @'
+
+foreach ($pkg in @(Get-AppxPackage -AllUsers -Name Microsoft.GamingServices -ErrorAction SilentlyContinue)) { Remove-AppxPackage -Package $pkg.PackageFullName -AllUsers -ErrorAction Stop }
+if (@(Get-AppxPackage -AllUsers -Name Microsoft.GamingServices -ErrorAction SilentlyContinue).Count) { throw 'Gaming Services est toujours installé : fermer l''application Xbox, redémarrer puis relancer' }
+Write-Host 'Gaming Services retiré'
+foreach ($n in 'Microsoft GameInput', 'Xbox Service') {
+    foreach ($a in @(Get-XMsiByName $n)) {
+        $g = $a.PSChildName
+        $code = if (Test-XMsiCache $g) { Invoke-XMsi "/x $g" } else { 1612 }
+        if ($code -in 0, 1641, 3010) { Write-Host "$n désinstallé" }
+        elseif ($code -eq 1612 -or -not (Test-XMsiCache $g)) { Clear-XMsi $g $n }
+        else { throw "Gaming Services est retiré, mais la désinstallation de $n a échoué (code $code)" }
+    }
+}
+# Service laissé par un GameInput dont l'inscription était bloquée (pas GameInputSvc, qui fait partie de Windows).
+if ((Get-Service GameInputRedistService -ErrorAction SilentlyContinue) -and -not @(Get-XMsiByName 'Microsoft GameInput').Count) {
+    Stop-Service GameInputRedistService -Force -ErrorAction SilentlyContinue
+    & sc.exe delete GameInputRedistService | Out-Null
+    Write-Host 'Service GameInput Redist retiré'
+}
+'@
+$DiagFixes.GamingRemove = @{ Label = 'Retirer Gaming Services'; Help = 'Retire Gaming Services et Microsoft GameInput : plus rien ne relance leur installation à chaque démarrage'
+    Admin = $GamingRemoveScript; KeepConfirm = $true
+    Confirm = "Gaming Services et Microsoft GameInput vont être retirés.`nLes jeux installés par l'application Xbox (Game Pass, Minecraft…) ne se lanceront plus. L'application Xbox les réinstalle si on en a de nouveau besoin." }
+$DiagFixes.GamingRepair = @{ Label = 'Réparer ou retirer Gaming Services'; Help = 'Répare l''installation de Microsoft GameInput et de Xbox Service, relancée à chaque démarrage par Gaming Services, ou retire Gaming Services'
+    Admin = $GamingRepairScript; Then = 'GamingRemove'
+    Choose = {
+        $q = "Gaming Services (application Xbox) relance à chaque démarrage l'installation de « Microsoft GameInput » et de « Xbox Service », qui échoue. Les désinstaller ne sert à rien : elle recommence.`n`nOUI : réparer (quelqu'un joue sur ce poste avec l'application Xbox, le Game Pass ou Minecraft).`nNON : retirer Gaming Services (ces jeux ne se lanceront plus ; réinstallable depuis l'application Xbox).`n`nRéparer ?"
+        switch (Show-XMessage $q 'XPhare · Gaming Services' 'YesNoCancel' 'Question') { 'Yes' { 'GamingRepair' } 'No' { 'GamingRemove' } }
+    } }
+
 function Request-RelaunchRemoval([string]$Target, [string]$Theme) {
     $installed = @(try { Get-InstalledApps | ForEach-Object { "$($_.Name)" } } catch { })
     $appx = @(try { Get-AppxPackage -ErrorAction Stop | ForEach-Object { "$($_.Name)" } } catch { })
