@@ -1,4 +1,4 @@
-#region Diagnostic : bloc « À traiter » en tête et filtre « Masquer les points OK »
+﻿#region Diagnostic : bloc « À traiter » en tête et filtre « Masquer les points OK »
 # Tous les points en défaut de tous les thèmes analysés, réunis en haut de la page : d'abord ceux que l'outil corrige
 # en un clic (bouton pour tous les lancer), puis ceux à faire à la main ; erreurs avant points à vérifier.
 # Le filtre (gardé d'un lancement à l'autre) ne laisse dans les thèmes que les points en défaut.
@@ -32,7 +32,23 @@ function Set-DiagHideOk([bool]$On) {
     catch { Write-Log "Filtre des points OK non enregistré (gardé pour cette fenêtre) : $($_.Exception.Message)" 'WARN' }
     $script:DiagQuiet = $true
     try { Update-DiagTodo; foreach ($k in @($DiagThemes.Keys)) { Update-DiagSection $k } } finally { $script:DiagQuiet = $false }
+    # Les points OK sont dans les thèmes, plus bas dans la page : y aller, sinon le bouton semble ne rien faire.
+    if (-not $On) {
+        $first = @($DiagThemes.Keys | Where-Object { $script:DiagResults.Contains($_) -and @($script:DiagResults[$_].Rows | Where-Object State -eq 'ok').Count }) | Select-Object -First 1
+        if ($first) {
+            # Parties repliées : rouvertes, sinon rien n'apparaîtrait.
+            foreach ($k in @($DiagThemes.Keys)) { $h = $script:DiagBoxes[$k].Children | Select-Object -First 1; if ($h -and $h.Tag -is [hashtable] -and $h.Tag.Section) { (Get-CollapsedGroups).Remove($h.Tag.Key) } }
+            Save-CollapsedGroups
+        }
+    }
+    Update-SectionFolds
+    $n = Get-DiagOkCount
+    Show-Toast $(if ($On) { "$n point(s) OK masqué(s)" } else { "$n point(s) OK affiché(s) dans les thèmes ci-dessous" }) 'info'
+    $ContentPanel.UpdateLayout()
+    if ($On) { $ContentScroll.ScrollToVerticalOffset($script:DiagBoxes['::todo'].TranslatePoint((New-Object Windows.Point 0, 0), $ContentPanel).Y) }
+    elseif ($first) { $ContentScroll.ScrollToVerticalOffset($script:DiagBoxes[$first].TranslatePoint((New-Object Windows.Point 0, 0), $ContentPanel).Y) }
 }
+function Get-DiagOkCount { @($script:DiagResults.Values | ForEach-Object { $_.Rows } | Where-Object { $_ -and $_.State -eq 'ok' }).Count }
 
 function New-DiagTodoCaption([string]$Text) {
     $c = New-Object Windows.Controls.TextBlock
@@ -51,7 +67,7 @@ function Update-DiagTodo {
     Add-DiagContent $box (New-SectionHeader '!!' $(if ($n) { "À traiter · $n point(s)" } else { 'À traiter · rien en défaut' }) 'E7BA')
     $tools = New-Object Windows.Controls.WrapPanel
     $tools.Margin = New-Object Windows.Thickness 0, 0, 0, 4
-    $hide = New-IconButton $(if ($script:DiagHideOk) { 'E890' } else { 'ED1A' }) $(if ($script:DiagHideOk) { 'Afficher aussi les points OK' } else { 'Masquer les points OK' }) 'XGhost' 's'
+    $hide = New-IconButton $(if ($script:DiagHideOk) { 'E890' } else { 'ED1A' }) $(if ($script:DiagHideOk) { "Afficher aussi les points OK · $(Get-DiagOkCount)" } else { "Masquer les points OK · $(Get-DiagOkCount)" }) 'XGhost' 's'
     $hide.ToolTip = 'Dans les thèmes ci-dessous, ne garder que les points en défaut (choix gardé au prochain lancement)'
     $hide.Add_Click({ Set-DiagHideOk (-not $script:DiagHideOk) })
     [void]$tools.Children.Add($hide)

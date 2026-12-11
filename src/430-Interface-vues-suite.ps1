@@ -33,6 +33,7 @@ function Show-Diag {
     Update-DiagCauses
     foreach ($k in @($DiagThemes.Keys) + @('Monitor', 'Recorder')) { Update-DiagSection $k -Keep }
     Update-DiagEmpty
+    Update-SectionFolds
 }
 
 # Outil lancé pendant une analyse (photo, audit, rapport…) : il attend la fin ; le dire plutôt que griser la barre.
@@ -76,6 +77,7 @@ function Update-DiagView([string]$Key) {
     $anchor = if ($ContentScroll.VerticalOffset -gt 0) { Get-ScrollAnchor }
     $script:DiagQuiet = $true
     try { Update-DiagViewNow $Key } finally { $script:DiagQuiet = $false }
+    Update-SectionFolds
     Restore-ScrollAnchor $anchor
 }
 function Update-DiagViewNow([string]$Key) {

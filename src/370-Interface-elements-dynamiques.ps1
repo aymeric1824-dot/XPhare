@@ -134,6 +134,9 @@ function New-FromTemplate([string]$Key, [scriptblock]$Xaml) {
 # Gestionnaires des éléments répétés, créés une seule fois : convertir un bloc de script en gestionnaire coûte
 # plus cher que l'élément lui-même (6 par ligne du panier). L'élément concerné est retrouvé par $s et son Tag.
 $Handlers = @{
+    SectionClick  = [Windows.Input.MouseButtonEventHandler] { param($s) Switch-Fold $s.Tag.Key; Update-SectionFold $s }
+    SectionLoaded = [Windows.RoutedEventHandler] { param($s) Update-SectionFold $s }
+    TreeTitle     = [Windows.Input.MouseButtonEventHandler] { param($s, $e) $e.Handled = $true; Switch-Fold "arbre>$($s.Header.Tag.Title)"; Update-TreeFolds }
     TipOpened   = [Windows.RoutedEventHandler] { param($s) if (-not $s.Content) { $s.Content = New-ItemTip $s.Tag } }
     CardCheck   = [Windows.RoutedEventHandler] { param($s) $s.Tag.Selected = [bool]$s.IsChecked; if ($s.IsChecked) { Start-FlyToBasket $s }; Update-Basket }
     BasketDel   = [Windows.RoutedEventHandler] { param($s) $s.Tag.Selected = $false; Update-Basket; Show-Basket }
@@ -239,14 +242,16 @@ function New-IconButton([string]$Glyph, [string]$Text, [string]$Style = 'XGhost'
     $b
 }
 
-function New-SectionHeader([string]$Num, [string]$Label, [string]$Glyph) {
+# Titre d'une partie de page. Flèche : replie ce qui suit, jusqu'au titre suivant (choix gardé). -NoFold : sans flèche.
+function New-SectionHeader([string]$Num, [string]$Label, [string]$Glyph, [switch]$NoFold) {
     $h = New-Xaml @"
 <Grid XMLNS Margin="0,10,0,12">
-  <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+  <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+  <TextBlock Name="SectionArrow" Grid.Column="3" FontFamily="$IconFont" FontSize="13" Foreground="#C8C8CE" Margin="0,2,16,0" VerticalAlignment="Center" ToolTip="Replier ou déplier" Visibility="$(if ($NoFold) { 'Collapsed' } else { 'Visible' })"/>
   <TextBlock Text="$Num" FontFamily="Consolas" FontWeight="Bold" FontSize="13" Foreground="#0067C0" VerticalAlignment="Center"/>
   <TextBlock Grid.Column="1" Text="&#x$Glyph;" FontFamily="$IconFont" FontSize="15" Foreground="#0067C0" Margin="14,0,0,0" VerticalAlignment="Center"/>
   <TextBlock Grid.Column="2" Text="$(ConvertTo-XmlText $Label)" FontSize="17" FontWeight="Bold" Foreground="#F4F4F6" Margin="10,0,16,0" VerticalAlignment="Center"/>
-  <Border Name="Line" Grid.Column="3" Height="1" VerticalAlignment="Center" RenderTransformOrigin="0,0.5">
+  <Border Name="Line" Grid.Column="4" Height="1" VerticalAlignment="Center" RenderTransformOrigin="0,0.5">
     <Border.RenderTransform><ScaleTransform/></Border.RenderTransform>
     <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#0067C0" Offset="0"/><GradientStop Color="#4A4A52" Offset="0.12"/><GradientStop Color="#004A4A52" Offset="1"/></LinearGradientBrush></Border.Background>
   </Border>
@@ -254,18 +259,57 @@ function New-SectionHeader([string]$Num, [string]$Label, [string]$Glyph) {
 "@
     # Le trait se dessine de gauche à droite à l'apparition du titre.
     if (-not $LightMode) { $h.FindName('Line').RenderTransform.BeginAnimation([Windows.Media.ScaleTransform]::ScaleXProperty, (New-Animation 0 1 650 120 -Ease)) }
+    if (-not $NoFold) {
+        $h.Background = [Windows.Media.Brushes]::Transparent   # tout le titre cliquable
+        $h.Cursor = 'Hand'
+        # Titre sans nombres ni état (« Sécurité · 3 à voir · 16:22 » → « Sécurité ») : même partie d'une analyse à l'autre.
+        $h.Tag = @{ Section = $true; Key = "partie>$($script:View)>$((($Label -split ' · ')[0] -replace '\d+', '').Trim())"; Arrow = $h.FindName('SectionArrow'); Hidden = New-Object System.Collections.ArrayList }
+        $h.Add_MouseLeftButtonUp($Handlers.SectionClick)
+        $h.Add_Loaded($Handlers.SectionLoaded)
+        Update-SectionFold $h
+    }
     $h
+}
+
+function Update-SectionFold($Header) {
+    $st = $Header.Tag
+    $folded = (Get-CollapsedGroups).ContainsKey($st.Key)
+    $st.Arrow.Text = [string][char]$(if ($folded) { 0xE76C } else { 0xE70D })
+    $panel = $Header.Parent
+    if ($panel -isnot [Windows.Controls.Panel]) { return }
+    for ($i = $panel.Children.IndexOf($Header) + 1; $i -lt $panel.Children.Count; $i++) {
+        $c = $panel.Children[$i]
+        if ($c.Tag -is [hashtable] -and ($c.Tag.Section -or $c.Tag.CheckAll)) { break }   # titre suivant
+        # Seuls les éléments repliés ici sont rouverts (un élément masqué pour une autre raison le reste).
+        if ($folded -and "$($c.Visibility)" -eq 'Visible') { [void]$st.Hidden.Add($c); $c.Visibility = 'Collapsed' }
+        elseif (-not $folded -and $st.Hidden.Contains($c)) { $c.Visibility = 'Visible' }
+    }
+    if (-not $folded) { $st.Hidden.Clear() }
+}
+# Toutes les parties de la page affichée.
+function Update-SectionFolds {
+    foreach ($p in @($ContentPanel) + @($ContentPanel.Children | Where-Object { $_ -is [Windows.Controls.StackPanel] })) {
+        foreach ($c in @($p.Children)) { if ($c.Tag -is [hashtable] -and $c.Tag.Section) { Update-SectionFold $c } }
+    }
+}
+function Switch-Fold([string]$Key) {
+    $groups = Get-CollapsedGroups
+    if ($groups.ContainsKey($Key)) { $groups.Remove($Key) } else { $groups[$Key] = $true }
+    Save-CollapsedGroups
 }
 
 # Groupes d'un dossier repliés (« dossier>groupe »), mémorisés pour le compte comme la vue compacte.
 function Get-CollapsedGroups {
     if ($null -eq $script:CollapsedGroups) {
         $script:CollapsedGroups = @{}
+        # Autotest : sans les choix du compte, et sans les changer.
+        if ($SelfTest) { return $script:CollapsedGroups }
         foreach ($k in @((Get-ItemProperty $ViewPrefKey -ErrorAction SilentlyContinue).GroupesReplies)) { if ($k) { $script:CollapsedGroups[$k] = $true } }
     }
     $script:CollapsedGroups
 }
 function Save-CollapsedGroups {
+    if ($SelfTest) { return }
     try {
         if (-not (Test-Path $ViewPrefKey)) { New-Item -Path $ViewPrefKey -Force -ErrorAction Stop | Out-Null }
         Set-ItemProperty $ViewPrefKey GroupesReplies ([string[]]@($script:CollapsedGroups.Keys)) -Type MultiString -ErrorAction Stop
@@ -276,7 +320,7 @@ function Save-CollapsedGroups {
 # En-tête d'un groupe de tuiles : nombre de cochés, « Tout cocher / Tout décocher » pour ce seul groupe, et repli
 # de son contenu (clic sur l'en-tête). $Body : grille des tuiles du groupe.
 function New-GroupHeader([string]$Num, [string]$Label, [string]$Glyph, $Items, $Body, [string]$Key) {
-    $hdr = New-SectionHeader $Num $Label $Glyph
+    $hdr = New-SectionHeader $Num $Label $Glyph -NoFold
     $hdr.Background = [Windows.Media.Brushes]::Transparent   # tout l'en-tête cliquable
     $hdr.Cursor = 'Hand'
     $col = New-Object Windows.Controls.ColumnDefinition
@@ -291,7 +335,7 @@ function New-GroupHeader([string]$Num, [string]$Label, [string]$Glyph, $Items, $
   <TextBlock Name="Fold" FontFamily="$IconFont" FontSize="12" Foreground="#9A9AA3" VerticalAlignment="Center" ToolTip="Replier ou déplier ce groupe"/>
 </StackPanel>
 "@
-    [Windows.Controls.Grid]::SetColumn($tools, 4)
+    [Windows.Controls.Grid]::SetColumn($tools, 5)
     [void]$hdr.Children.Add($tools)
     $state = @{ Items = @($Items); Body = $Body; Key = $Key; Count = $tools.FindName('Count'); CheckAll = $tools.FindName('CheckAll'); CheckText = $tools.FindName('CheckText'); Fold = $tools.FindName('Fold') }
     $hdr.Tag = $state
@@ -369,10 +413,28 @@ function New-TreeTitle([string]$Text) {
     $t.Text = $Text; $t.FontFamily = 'Consolas'; $t.FontSize = 9.5; $t.FontWeight = 'Bold'; $t.Margin = '0,12,0,2'
     $t.Foreground = Get-Brush '#5C5C66'
     $tvi = New-Object Windows.Controls.TreeViewItem
-    $tvi.Header = $t
+    $arrow = New-Object Windows.Controls.TextBlock
+    $arrow.FontFamily = $IconFont; $arrow.FontSize = 9; $arrow.Margin = '8,12,0,2'; $arrow.VerticalAlignment = 'Center'; $arrow.Foreground = Get-Brush '#9A9AA3'
+    $line = New-Object Windows.Controls.StackPanel
+    $line.Orientation = 'Horizontal'; $line.Background = [Windows.Media.Brushes]::Transparent; $line.Cursor = 'Hand'; $line.ToolTip = 'Replier ou déplier'
+    [void]$line.Children.Add($t); [void]$line.Children.Add($arrow)
+    $line.Tag = @{ Title = $Text; Arrow = $arrow }
+    $tvi.Header = $line
     $tvi.Focusable = $false
-    $tvi.IsHitTestVisible = $false
+    $tvi.Add_PreviewMouseLeftButtonDown($Handlers.TreeTitle)
     $tvi
+}
+# Sections de l'arborescence repliées (flèche de leur titre) : choix gardé.
+function Update-TreeFolds {
+    $folded = $false
+    foreach ($i in $Tree.Items) {
+        $h = $i.Header.Tag
+        if ($h -is [hashtable] -and $h.Title) {
+            $folded = (Get-CollapsedGroups).ContainsKey("arbre>$($h.Title)")
+            $h.Arrow.Text = [string][char]$(if ($folded) { 0xE76C } else { 0xE70D })
+        }
+        else { $i.Visibility = if ($folded) { 'Collapsed' } else { 'Visible' } }
+    }
 }
 
 # Barre de sélection de l'arborescence (événement remonté par les parents : seul l'élément visé réagit).

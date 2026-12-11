@@ -83,7 +83,7 @@ function New-HealthGauge($Checks) {
 function Show-Node($Node) { if ($Node -eq $script:CheckNode) { Show-Check } elseif ($Node -eq $script:DiagNode) { Show-Diag } elseif ($script:ServerNode -and $Node -eq $script:ServerNode) { Show-Server } elseif ($script:PosteNode -and $Node -eq $script:PosteNode) { Show-Poste } elseif ($Node.Path -like '::manage:*') { Show-ManageView $Node.Path.Substring(9) } elseif ($Node -eq $script:HelpNode) { Show-Help } elseif ($Node -eq $script:HistNode) { Show-History } else { Show-Folder $Node } }
 
 function Select-Node($Node) {
-    for ($p = $Node; $p; $p = $p.Parent) { $p.TreeItem.IsExpanded = $true }
+    for ($p = $Node; $p; $p = $p.Parent) { $p.TreeItem.IsExpanded = $true; $p.TreeItem.Visibility = 'Visible' }
     # Sélection par l'outil lui-même : vue dessinée tout de suite (l'appelant peut compter dessus).
     if ($Node.TreeItem.IsSelected) { Show-Node $Node }
     else {
@@ -151,6 +151,7 @@ function Initialize-Inventory {
     $script:HistNode = & $view '::histo' 'Historique'
     $script:HelpNode = & $view '::aide' 'Aide'
     $script:RootNode.TreeItem.IsExpanded = $true
+    Update-TreeFolds
     # Premier lancement : alertes évaluées juste après l'affichage (Complete-DeferredStartup).
     if (-not $script:DeferInstalled) { Update-Alerts }
 }

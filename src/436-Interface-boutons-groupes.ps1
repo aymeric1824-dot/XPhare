@@ -1,4 +1,4 @@
-#region Interface : boutons de correction (type visible, effet au survol), lignes regroupées par logiciel
+﻿#region Interface : boutons de correction (type visible, effet au survol), lignes regroupées par logiciel
 
 # Glyphe et couleur selon le type : correction automatique (clé, rouge), réparation automatique du thème (éclair,
 # orange), outil à ouvrir (fenêtre, gris : rien n'est modifié, le technicien agit lui-même).
@@ -91,7 +91,9 @@ function New-CheckGroupRow($Group, [string]$Theme) {
         $k = if ($fix -eq 'AutoRepair') { $fix } else { "$fix|$(Get-RowTargetKey $r)" }
         if ($done.ContainsKey($k)) { continue }
         $done[$k] = $true
-        [void]$more.Children.Add((New-FixButton $fix $Theme $arg "$($r.Label)"))
+        $fb = New-FixButton $fix $Theme $arg "$($r.Label)"
+        [void]$more.Children.Add($fb)
+        Add-RowButton $el $fb
     }
     if ($more.Children.Count) { $more.Visibility = 'Visible' }
     $el

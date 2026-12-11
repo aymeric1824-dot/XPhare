@@ -290,6 +290,28 @@ $BtnLook.Add_Click({
     }
     $menu.PlacementTarget = $s; $menu.IsOpen = $true
 })
+# Impr. écran : une fenêtre en administrateur peut empêcher les outils de capture de voir la touche. Si l'outil est toujours
+# au premier plan une demi-seconde après, aucune capture ne s'est ouverte : il l'ouvre lui-même (fenêtres de dialogue comprises).
+function Test-ToolWindowActive {
+    if ($Window.IsActive) { return $true }
+    foreach ($w in $Window.OwnedWindows) { if ($w.IsActive) { return $true } }
+    $false
+}
+$script:SnipTimer = New-Object Windows.Threading.DispatcherTimer
+$script:SnipTimer.Interval = [TimeSpan]::FromMilliseconds(500)
+$script:SnipTimer.Add_Tick({
+    $script:SnipTimer.Stop()
+    if (-not (Test-ToolWindowActive)) { return }
+    try { Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList 'ms-screenclip:' -ErrorAction Stop }
+    catch { Write-Log "Capture d'écran : ouverture impossible : $($_.Exception.Message)" 'WARN'; Show-Toast 'Capture impossible : essayer Windows + Maj + S' 'warn' }
+})
+# Réglage Windows « Impr. écran n'ouvre pas la capture » (0) : la touche copie déjà l'écran, rien à ajouter.
+$script:SnipOnKey = (Test-Path 'Registry::HKEY_CLASSES_ROOT\ms-screenclip') -and "$((Get-ItemProperty 'HKCU:\Control Panel\Keyboard' -ErrorAction SilentlyContinue).PrintScreenKeyForSnippingEnabled)" -ne '0'
+[Windows.EventManager]::RegisterClassHandler([Windows.Window], [Windows.Input.Keyboard]::PreviewKeyUpEvent, [Windows.Input.KeyEventHandler] {
+    param($s, $e)
+    # Test du clavier : la touche y est seulement essayée.
+    if ($e.Key -eq 'Snapshot' -and $script:SnipOnKey -and -not $SelfTest -and -not ($s.Tag -is [hashtable] -and $s.Tag.Hit)) { $script:SnipTimer.Stop(); $script:SnipTimer.Start() }
+})
 # F1 : aide, depuis n'importe quelle vue.
 $Window.Add_PreviewKeyDown({ param($s, $e) if ($e.Key -eq 'F1' -and $script:HelpNode) { $e.Handled = $true; Select-Node $script:HelpNode } })
 # Ctrl+F : recherche (diagnostic, ou dossier de l'outil) ; F5 : relancer l'analyse ou la vue ; Ctrl+Z (hors champ de

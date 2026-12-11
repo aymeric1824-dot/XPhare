@@ -46,7 +46,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 #region Version publiée
 # Numéro de la version publiée sur GitHub (aaaa.mm.jj, puis .2, .3… pour une deuxième version le même jour).
 # Changé seulement par Publier.ps1, jamais à la main : il est comparé à celui du manifeste en ligne.
-$ReleaseVersion = '2026.12.11.6'
+$ReleaseVersion = '2026.12.11.7'
 # Manifeste de la dernière version publiée (numéro, fichier, empreinte SHA-256), écrit par Publier.ps1.
 # Le catalogue peut en donner un autre (Réglage;MiseAJour;https://…) ou couper la vérification (Réglage;MiseAJour;Non).
 $UpdateManifestUrl = 'https://raw.githubusercontent.com/aymeric1824-dot/XPhare/main/version.json'
@@ -6631,7 +6631,15 @@ function Get-PosteChecks($LastRun) {
     if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') { $reboot += 'Windows Update' }
     if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') { $reboot += 'composants Windows' }
     if ($renamed) { $reboot += 'nouveau nom du PC' }
-    if ($reboot.Count) { & $add 'Redémarrage' 'warn' "En attente : $($reboot -join ', ')" 'redémarrer pour terminer les installations, puis relancer le contrôle' 'Reboot' }
+    if ($reboot.Count) {
+        # Ce qui attend, et depuis quand : sans cela, une nouvelle mise à jour passe pour un redémarrage qui n'a servi à rien.
+        $boot = (Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).LastBootUpTime
+        $asked = @(if ($boot) { Get-WinEvent -FilterHashtable @{ LogName = 'Setup'; Id = 4; StartTime = $boot } -MaxEvents 40 -ErrorAction SilentlyContinue })
+        $kb = @($asked | ForEach-Object { if ("$($_.Properties[0].Value)" -match 'KB\d+') { $Matches[0] } } | Sort-Object -Unique)
+        $why = if ($asked.Count) { ' · demandé le {0:dd/MM à HH:mm}{1}, après le démarrage du {2:dd/MM à HH:mm}' -f $asked[0].TimeCreated, $(if ($kb.Count) { " par $($kb -join ', ')" }), $boot }
+               elseif ($boot) { ' · dernier démarrage le {0:dd/MM à HH:mm}' -f $boot }
+        & $add 'Redémarrage' 'warn' "En attente : $($reboot -join ', ')$why" 'redémarrer (Démarrer › Redémarrer) pour terminer les installations, puis relancer le contrôle' 'Reboot'
+    }
     else { & $add 'Redémarrage' 'ok' 'Aucun redémarrage en attente' }
 
     $disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$env:SystemDrive'" -ErrorAction SilentlyContinue
@@ -6743,8 +6751,8 @@ function New-CheckRow($Check, [string]$Theme, [switch]$NoFix) {
 <Border Margin="0,0,12,8" Padding="14,10" CornerRadius="8" BorderThickness="1" Background="#131316" BorderBrush="#24242A">
   <Grid>
     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <Border Width="30" Height="30" CornerRadius="15" Background="$($style[2])" Margin="0,0,14,0">
-      <TextBlock Text="&#x$($style[0]);" FontFamily="$IconFont" FontSize="12" Foreground="$($style[1])" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    <Border Name="IconBox" Width="30" Height="30" CornerRadius="15" Background="$($style[2])" Margin="0,0,14,0">
+      <TextBlock Name="IconText" Text="&#x$($style[0]);" FontFamily="$IconFont" FontSize="12" Foreground="$($style[1])" HorizontalAlignment="Center" VerticalAlignment="Center"/>
     </Border>
     <StackPanel Grid.Column="1" VerticalAlignment="Center">
       <TextBlock Name="LabelText" FontWeight="Bold" FontSize="13" Foreground="#F4F4F6" TextWrapping="Wrap"/>
@@ -6752,8 +6760,8 @@ function New-CheckRow($Check, [string]$Theme, [switch]$NoFix) {
       <TextBlock Name="SolText" FontSize="11.5" Foreground="#D8D8DE" Margin="0,5,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
       <WrapPanel Name="More" Margin="0,2,0,0" Visibility="Collapsed"/>
     </StackPanel>
-    <Border Grid.Column="2" CornerRadius="9" Padding="8,2" Background="$($style[2])" VerticalAlignment="Center" Margin="12,0,0,0">
-      <TextBlock Text="$($style[3])" FontFamily="Consolas" FontSize="9.5" FontWeight="Bold" Foreground="$($style[1])"/>
+    <Border Name="BadgeBox" Grid.Column="2" CornerRadius="9" Padding="8,2" Background="$($style[2])" VerticalAlignment="Center" Margin="12,0,0,0">
+      <TextBlock Name="BadgeText" Text="$($style[3])" FontFamily="Consolas" FontSize="9.5" FontWeight="Bold" Foreground="$($style[1])"/>
     </Border>
     <Button Name="Fix" Grid.Column="3" Style="{DynamicResource XGhost}" Padding="10,5" FontSize="11" Margin="12,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
       <StackPanel Orientation="Horizontal"><TextBlock Name="FixIcon" Text="&#xE90F;" FontFamily="$IconFont" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0"/><TextBlock Name="FixText" VerticalAlignment="Center"/></StackPanel>
@@ -6765,8 +6773,15 @@ function New-CheckRow($Check, [string]$Theme, [switch]$NoFix) {
     # repris par les corrections pour retrouver la ligne après la nouvelle analyse.
     $row.FindName('LabelText').Text = if ($Check.PSObject.Properties['Display'] -and $Check.Display) { $Check.Display } else { $Check.Label }
     $row.FindName('DetailText').Text = $Check.Detail
+    $row.Tag = @{ Badge = $row.FindName('BadgeBox'); BadgeText = $row.FindName('BadgeText'); Icon = $row.FindName('IconBox'); IconText = $row.FindName('IconText')
+                  Base = $style; Past = (Test-PastOnlyRow $Check); Theme = $Theme; Buttons = New-Object System.Collections.ArrayList }
     # Corrigé pendant la séance, encore signalé par d'anciennes erreurs : dit clairement, hors score.
-    if ($Theme -and (Test-RowFixedThisSession $Check $Theme)) { $row.FindName('DetailText').Text = "$($Check.Detail) · corrigé pendant la séance : ne compte plus dans le score (les anciennes erreurs restent dans le journal de Windows le temps de la période)" }
+    # L'historique (« déjà essayé », « revenu après… ») et la solution la contrediraient : retirés.
+    $fixedNow = [bool]($Theme -and (Test-RowFixedThisSession $Check $Theme))
+    if ($fixedNow) {
+        $kept = @("$($Check.Detail)" -split ' · ' | Where-Object { $_ -notmatch '^(revenu après|revient|déjà réglé|déjà essayé|déjà réparé|plus de correction|en défaut depuis)' })
+        $row.FindName('DetailText').Text = "$($kept -join ' · ') · corrigé pendant la séance : ces erreurs datent d'avant et ne comptent plus dans le score"
+    }
     # Mode explique-moi : ce que veut dire le point et ce que ferait la correction proposée.
     if ($script:ExplainMode -and $state -ne 'ok') {
         $why = Get-PointExplanation $Check $Theme
@@ -6783,7 +6798,7 @@ function New-CheckRow($Check, [string]$Theme, [switch]$NoFix) {
         [void]$more.Children.Add($hb); $more.Visibility = 'Visible'
     }
     if ($NoFix) { return $row }
-    if ($Check.PSObject.Properties['Solution'] -and $Check.Solution) {
+    if (-not $fixedNow -and $Check.PSObject.Properties['Solution'] -and $Check.Solution) {
         $sol = $row.FindName('SolText')
         $sol.Inlines.Clear()
         $head = New-Object Windows.Documents.Run 'Solution : '; $head.Foreground = Get-Brush $style[1]; $head.FontWeight = 'Bold'
@@ -6799,6 +6814,7 @@ function New-CheckRow($Check, [string]$Theme, [switch]$NoFix) {
     if ($fix -and $DiagFixes.Contains($fix)) {
         $b = $row.FindName('Fix')
         Set-FixButton $b $row.FindName('FixIcon') $row.FindName('FixText') $fix $Theme $arg $Check.Label
+        Add-RowButton $row $b
         $b.Visibility = 'Visible'
     }
     if ($state -ne 'ok' -and ($fix -eq 'AutoRepair' -or -not $fix) -and -not ($Check.PSObject.Properties['Solution'] -and $Check.Solution)) {
@@ -11229,6 +11245,8 @@ function Get-KnownEvents {
         'Microsoft-Windows-User Profiles Service|1515' = @{ Title = 'Profil temporaire'; Text = 'Windows a ouvert une sauvegarde du profil'; Solution = 'analyser le thème Session et compte (profil en double ou abîmé)' }
         'ESENT|455'                     = @{ Title = 'Base de la Recherche Windows abîmée'; Text = 'L''index de recherche ne s''ouvre plus : recherche de fichiers et d''Outlook incomplète'; Solution = $idx; Fix = 'SearchReset' }
         'ESENT|489'                     = @{ Title = 'Base de la Recherche Windows abîmée'; Text = 'Fichier de l''index de recherche illisible'; Solution = $idx; Fix = 'SearchReset' }
+        'Microsoft-Windows-Search|3602'    = @{ Title = 'Base de la Recherche Windows abîmée'; Text = 'L''index de recherche ne se répare plus tout seul : le service s''arrête et redémarre'; Solution = $idx; Fix = 'SearchReset' }
+        'Microsoft-Windows-Search|7042'    = @{ Title = 'Base de la Recherche Windows abîmée'; Text = 'L''index de recherche ne se répare plus tout seul : le service s''arrête et redémarre'; Solution = $idx; Fix = 'SearchReset' }
         'storahci|129'                  = @{ Title = 'Disque qui ne répond plus par moments'; Text = 'Le contrôleur de disque a dû être réinitialisé : blocages de quelques secondes'; Solution = 'mettre à jour le pilote de stockage et le micrologiciel du SSD (« Mises à jour du constructeur »), puis vérifier le disque'; Fix = 'DiskScan' }
         'stornvme|129'                  = @{ Title = 'Disque qui ne répond plus par moments'; Text = 'Le SSD NVMe a dû être réinitialisé : blocages de quelques secondes'; Solution = 'mettre à jour le micrologiciel du SSD et le BIOS (« Mises à jour du constructeur »)'; Fix = 'DriverUpdate' }
         'nvlddmkm|13'                   = @{ Title = 'Pilote graphique NVIDIA en erreur'; Text = 'Le pilote de la carte graphique a rencontré une erreur'; Solution = $nv; Fix = 'DriverUpdate' }
@@ -11657,6 +11675,7 @@ function Get-AutoRepairSteps([string]$Theme) {
 
 # Conseils reconnus par mots-clés (libellé et détail), quand l'analyse n'en donne pas.
 $SolutionHints = @(
+    @{ Match = 'Windows.Search|recherche windows'; Text = 'reconstruire l''index de la recherche (Paramètres › Confidentialité et sécurité › Recherche Windows › Options d''indexation avancées)' }
     @{ Match = 'imprim|copieur|spool'; Text = 'débloquer les impressions, puis supprimer et réinstaller l''imprimante avec le pilote du fabricant' }
     @{ Match = 'wi-?fi|sans fil'; Text = 'rapprocher le poste de la borne, mettre à jour le pilote Wi-Fi, oublier puis reconnecter le réseau' }
     @{ Match = 'outlook|messagerie'; Text = 'redémarrer Outlook en mode sans échec (outlook.exe /safe), puis créer un nouveau profil si besoin' }
@@ -11664,7 +11683,7 @@ $SolutionHints = @(
     @{ Match = 'onedrive|synchro'; Text = 'relancer OneDrive, résoudre les fichiers en conflit, vérifier la place sur le disque' }
     @{ Match = 'pilote|driver|périphérique'; Text = 'mettre à jour le pilote (« Mises à jour du constructeur »), sinon le désinstaller et redémarrer' }
     @{ Match = 'disque|stockage|ssd'; Text = 'vérifier le disque et sauvegarder les données ; libérer de la place si le disque est plein' }
-    @{ Match = 'son|audio|micro|haut-parleur|casque'; Text = 'vérifier le périphérique par défaut (Paramètres › Son), redémarrer le son, mettre à jour le pilote audio' }
+    @{ Match = '\b(son|audio|micros?|microphone|haut-parleurs?|casque)\b'; Text = 'vérifier le périphérique par défaut (Paramètres › Son), redémarrer le son, mettre à jour le pilote audio' }
     @{ Match = 'caméra|webcam'; Text = 'autoriser la caméra (Confidentialité), vérifier le cache ou la touche de la caméra, mettre à jour son pilote' }
     @{ Match = 'mot de passe|compte|verrouill'; Text = 'vérifier le compte avec l''administrateur, puis supprimer les identifiants enregistrés obsolètes' }
     @{ Match = 'licence|activation|abonnement'; Text = 'vérifier la licence dans le portail de l''éditeur, puis se déconnecter et se reconnecter au logiciel' }
@@ -11960,8 +11979,10 @@ function Test-RowFixedThisSession($Row, [string]$Theme) {
     $arg = if ($Row.PSObject.Properties['FixArg']) { "$($Row.FixArg)" } else { '' }
     $s = $script:FixState[(Get-FixKey $fix $Theme $arg "$($Row.Label)")]
     if (-not $s -or $s.State -ne 'ok') { return $false }
-    "$($Row.Label) $($Row.Detail)" -match '(?i)fois en \d+ jours|\b\d+ jours\b|dernier le \d|depuis le \d'
+    Test-PastOnlyRow $Row
 }
+# Point tiré d'erreurs passées (« 3 fois en 7 jours ») : il reste affiché même réparé.
+function Test-PastOnlyRow($Row) { "$($Row.Label) $($Row.Detail)" -match '(?i)fois en \d+ jours|\b\d+ jours\b|dernier le \d|depuis le \d' }
 #endregion
 #region Fichiers restants d'un logiciel désinstallé : supprimés d'office, seulement dans un dossier que plus rien n'utilise
 # Lancé sans question (choix du technicien) après une désinstallation réussie (AppLeftoversNow), ou à l'analyse pour une
@@ -12605,6 +12626,31 @@ function Set-FixButtonState($Button) {
         'err'     { '✕ Échec · réessayer', ("Échec à {0:HH:mm} (détail dans le journal et le panneau « En cours »).`nCliquer pour réessayer : $($t.Base)" -f $s.At) }
         default   { $t.Base, $t.Help }
     }
+    if ($t.Row) { Update-RowBadge $t.Row }
+}
+
+# Étiquette et icône d'une ligne : suivent la correction (en attente, en cours, réparé), au lieu de garder « ERREUR ».
+function Add-RowButton($Row, $Button) {
+    $Button.Tag.Row = $Row.Tag
+    [void]$Row.Tag.Buttons.Add($Button)
+    Set-FixButtonState $Button
+}
+function Update-RowBadge($Look) {
+    $states = @(foreach ($b in $Look.Buttons) { $x = $b.Tag; $f = $script:FixState[(Get-FixKey $x.Fix $x.Theme $x.Arg $x.Label)]; if ($f) { $f } else { @{ State = ''; At = $null } } })
+    # Analyse refaite depuis la correction et point toujours là : il reste en défaut.
+    $seen = if ($Look.Theme -and $script:DiagResults.Contains($Look.Theme)) { $script:DiagResults[$Look.Theme].Time }
+    $fixed = $states.Count -and -not @($states | Where-Object { $_.State -ne 'ok' }).Count
+    $again = $fixed -and -not $Look.Past -and $seen -and @($states | Where-Object { $seen -gt $_.At }).Count
+    $style = if (@($states | Where-Object { $_.State -eq 'running' }).Count) { 'E895', '#5AA9FF', '#10263F', 'EN COURS' }
+             elseif (@($states | Where-Object { $_.State -eq 'queued' }).Count) { 'E823', '#5AA9FF', '#10263F', 'EN ATTENTE' }
+             elseif ($fixed -and $Look.Past) { 'E73E', '#3FB950', '#16301D', 'RÉPARÉ' }
+             elseif ($fixed -and -not $again) { 'E895', '#E3A008', '#3A2C0A', 'À REVÉRIFIER' }
+             else { $Look.Base }
+    $Look.IconText.Text = [string][char][Convert]::ToInt32($style[0], 16)
+    $Look.IconText.Foreground = $Look.BadgeText.Foreground = Get-Brush $style[1]
+    $Look.Icon.Background = $Look.Badge.Background = Get-Brush $style[2]
+    $Look.BadgeText.Text = $style[3]
+    if ($again) { foreach ($b in $Look.Buttons) { $b.Tag.Text.Text = 'Relancer · fait à {0:HH:mm}' -f $script:FixState[(Get-FixKey $b.Tag.Fix $b.Tag.Theme $b.Tag.Arg $b.Tag.Label)].At } }
 }
 # Correction lancée par un clic (ou sortie de la file) : état suivi sur son bouton.
 function Invoke-DiagFixTracked([string]$Id, [string]$Theme, [string]$Arg, [string]$RowLabel, [switch]$Confirmed) {
@@ -17629,6 +17675,9 @@ function New-FromTemplate([string]$Key, [scriptblock]$Xaml) {
 # Gestionnaires des éléments répétés, créés une seule fois : convertir un bloc de script en gestionnaire coûte
 # plus cher que l'élément lui-même (6 par ligne du panier). L'élément concerné est retrouvé par $s et son Tag.
 $Handlers = @{
+    SectionClick  = [Windows.Input.MouseButtonEventHandler] { param($s) Switch-Fold $s.Tag.Key; Update-SectionFold $s }
+    SectionLoaded = [Windows.RoutedEventHandler] { param($s) Update-SectionFold $s }
+    TreeTitle     = [Windows.Input.MouseButtonEventHandler] { param($s, $e) $e.Handled = $true; Switch-Fold "arbre>$($s.Header.Tag.Title)"; Update-TreeFolds }
     TipOpened   = [Windows.RoutedEventHandler] { param($s) if (-not $s.Content) { $s.Content = New-ItemTip $s.Tag } }
     CardCheck   = [Windows.RoutedEventHandler] { param($s) $s.Tag.Selected = [bool]$s.IsChecked; if ($s.IsChecked) { Start-FlyToBasket $s }; Update-Basket }
     BasketDel   = [Windows.RoutedEventHandler] { param($s) $s.Tag.Selected = $false; Update-Basket; Show-Basket }
@@ -17734,14 +17783,16 @@ function New-IconButton([string]$Glyph, [string]$Text, [string]$Style = 'XGhost'
     $b
 }
 
-function New-SectionHeader([string]$Num, [string]$Label, [string]$Glyph) {
+# Titre d'une partie de page. Flèche : replie ce qui suit, jusqu'au titre suivant (choix gardé). -NoFold : sans flèche.
+function New-SectionHeader([string]$Num, [string]$Label, [string]$Glyph, [switch]$NoFold) {
     $h = New-Xaml @"
 <Grid XMLNS Margin="0,10,0,12">
-  <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+  <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+  <TextBlock Name="SectionArrow" Grid.Column="3" FontFamily="$IconFont" FontSize="13" Foreground="#C8C8CE" Margin="0,2,16,0" VerticalAlignment="Center" ToolTip="Replier ou déplier" Visibility="$(if ($NoFold) { 'Collapsed' } else { 'Visible' })"/>
   <TextBlock Text="$Num" FontFamily="Consolas" FontWeight="Bold" FontSize="13" Foreground="#0067C0" VerticalAlignment="Center"/>
   <TextBlock Grid.Column="1" Text="&#x$Glyph;" FontFamily="$IconFont" FontSize="15" Foreground="#0067C0" Margin="14,0,0,0" VerticalAlignment="Center"/>
   <TextBlock Grid.Column="2" Text="$(ConvertTo-XmlText $Label)" FontSize="17" FontWeight="Bold" Foreground="#F4F4F6" Margin="10,0,16,0" VerticalAlignment="Center"/>
-  <Border Name="Line" Grid.Column="3" Height="1" VerticalAlignment="Center" RenderTransformOrigin="0,0.5">
+  <Border Name="Line" Grid.Column="4" Height="1" VerticalAlignment="Center" RenderTransformOrigin="0,0.5">
     <Border.RenderTransform><ScaleTransform/></Border.RenderTransform>
     <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#0067C0" Offset="0"/><GradientStop Color="#4A4A52" Offset="0.12"/><GradientStop Color="#004A4A52" Offset="1"/></LinearGradientBrush></Border.Background>
   </Border>
@@ -17749,18 +17800,57 @@ function New-SectionHeader([string]$Num, [string]$Label, [string]$Glyph) {
 "@
     # Le trait se dessine de gauche à droite à l'apparition du titre.
     if (-not $LightMode) { $h.FindName('Line').RenderTransform.BeginAnimation([Windows.Media.ScaleTransform]::ScaleXProperty, (New-Animation 0 1 650 120 -Ease)) }
+    if (-not $NoFold) {
+        $h.Background = [Windows.Media.Brushes]::Transparent   # tout le titre cliquable
+        $h.Cursor = 'Hand'
+        # Titre sans nombres ni état (« Sécurité · 3 à voir · 16:22 » → « Sécurité ») : même partie d'une analyse à l'autre.
+        $h.Tag = @{ Section = $true; Key = "partie>$($script:View)>$((($Label -split ' · ')[0] -replace '\d+', '').Trim())"; Arrow = $h.FindName('SectionArrow'); Hidden = New-Object System.Collections.ArrayList }
+        $h.Add_MouseLeftButtonUp($Handlers.SectionClick)
+        $h.Add_Loaded($Handlers.SectionLoaded)
+        Update-SectionFold $h
+    }
     $h
+}
+
+function Update-SectionFold($Header) {
+    $st = $Header.Tag
+    $folded = (Get-CollapsedGroups).ContainsKey($st.Key)
+    $st.Arrow.Text = [string][char]$(if ($folded) { 0xE76C } else { 0xE70D })
+    $panel = $Header.Parent
+    if ($panel -isnot [Windows.Controls.Panel]) { return }
+    for ($i = $panel.Children.IndexOf($Header) + 1; $i -lt $panel.Children.Count; $i++) {
+        $c = $panel.Children[$i]
+        if ($c.Tag -is [hashtable] -and ($c.Tag.Section -or $c.Tag.CheckAll)) { break }   # titre suivant
+        # Seuls les éléments repliés ici sont rouverts (un élément masqué pour une autre raison le reste).
+        if ($folded -and "$($c.Visibility)" -eq 'Visible') { [void]$st.Hidden.Add($c); $c.Visibility = 'Collapsed' }
+        elseif (-not $folded -and $st.Hidden.Contains($c)) { $c.Visibility = 'Visible' }
+    }
+    if (-not $folded) { $st.Hidden.Clear() }
+}
+# Toutes les parties de la page affichée.
+function Update-SectionFolds {
+    foreach ($p in @($ContentPanel) + @($ContentPanel.Children | Where-Object { $_ -is [Windows.Controls.StackPanel] })) {
+        foreach ($c in @($p.Children)) { if ($c.Tag -is [hashtable] -and $c.Tag.Section) { Update-SectionFold $c } }
+    }
+}
+function Switch-Fold([string]$Key) {
+    $groups = Get-CollapsedGroups
+    if ($groups.ContainsKey($Key)) { $groups.Remove($Key) } else { $groups[$Key] = $true }
+    Save-CollapsedGroups
 }
 
 # Groupes d'un dossier repliés (« dossier>groupe »), mémorisés pour le compte comme la vue compacte.
 function Get-CollapsedGroups {
     if ($null -eq $script:CollapsedGroups) {
         $script:CollapsedGroups = @{}
+        # Autotest : sans les choix du compte, et sans les changer.
+        if ($SelfTest) { return $script:CollapsedGroups }
         foreach ($k in @((Get-ItemProperty $ViewPrefKey -ErrorAction SilentlyContinue).GroupesReplies)) { if ($k) { $script:CollapsedGroups[$k] = $true } }
     }
     $script:CollapsedGroups
 }
 function Save-CollapsedGroups {
+    if ($SelfTest) { return }
     try {
         if (-not (Test-Path $ViewPrefKey)) { New-Item -Path $ViewPrefKey -Force -ErrorAction Stop | Out-Null }
         Set-ItemProperty $ViewPrefKey GroupesReplies ([string[]]@($script:CollapsedGroups.Keys)) -Type MultiString -ErrorAction Stop
@@ -17771,7 +17861,7 @@ function Save-CollapsedGroups {
 # En-tête d'un groupe de tuiles : nombre de cochés, « Tout cocher / Tout décocher » pour ce seul groupe, et repli
 # de son contenu (clic sur l'en-tête). $Body : grille des tuiles du groupe.
 function New-GroupHeader([string]$Num, [string]$Label, [string]$Glyph, $Items, $Body, [string]$Key) {
-    $hdr = New-SectionHeader $Num $Label $Glyph
+    $hdr = New-SectionHeader $Num $Label $Glyph -NoFold
     $hdr.Background = [Windows.Media.Brushes]::Transparent   # tout l'en-tête cliquable
     $hdr.Cursor = 'Hand'
     $col = New-Object Windows.Controls.ColumnDefinition
@@ -17786,7 +17876,7 @@ function New-GroupHeader([string]$Num, [string]$Label, [string]$Glyph, $Items, $
   <TextBlock Name="Fold" FontFamily="$IconFont" FontSize="12" Foreground="#9A9AA3" VerticalAlignment="Center" ToolTip="Replier ou déplier ce groupe"/>
 </StackPanel>
 "@
-    [Windows.Controls.Grid]::SetColumn($tools, 4)
+    [Windows.Controls.Grid]::SetColumn($tools, 5)
     [void]$hdr.Children.Add($tools)
     $state = @{ Items = @($Items); Body = $Body; Key = $Key; Count = $tools.FindName('Count'); CheckAll = $tools.FindName('CheckAll'); CheckText = $tools.FindName('CheckText'); Fold = $tools.FindName('Fold') }
     $hdr.Tag = $state
@@ -17864,10 +17954,28 @@ function New-TreeTitle([string]$Text) {
     $t.Text = $Text; $t.FontFamily = 'Consolas'; $t.FontSize = 9.5; $t.FontWeight = 'Bold'; $t.Margin = '0,12,0,2'
     $t.Foreground = Get-Brush '#5C5C66'
     $tvi = New-Object Windows.Controls.TreeViewItem
-    $tvi.Header = $t
+    $arrow = New-Object Windows.Controls.TextBlock
+    $arrow.FontFamily = $IconFont; $arrow.FontSize = 9; $arrow.Margin = '8,12,0,2'; $arrow.VerticalAlignment = 'Center'; $arrow.Foreground = Get-Brush '#9A9AA3'
+    $line = New-Object Windows.Controls.StackPanel
+    $line.Orientation = 'Horizontal'; $line.Background = [Windows.Media.Brushes]::Transparent; $line.Cursor = 'Hand'; $line.ToolTip = 'Replier ou déplier'
+    [void]$line.Children.Add($t); [void]$line.Children.Add($arrow)
+    $line.Tag = @{ Title = $Text; Arrow = $arrow }
+    $tvi.Header = $line
     $tvi.Focusable = $false
-    $tvi.IsHitTestVisible = $false
+    $tvi.Add_PreviewMouseLeftButtonDown($Handlers.TreeTitle)
     $tvi
+}
+# Sections de l'arborescence repliées (flèche de leur titre) : choix gardé.
+function Update-TreeFolds {
+    $folded = $false
+    foreach ($i in $Tree.Items) {
+        $h = $i.Header.Tag
+        if ($h -is [hashtable] -and $h.Title) {
+            $folded = (Get-CollapsedGroups).ContainsKey("arbre>$($h.Title)")
+            $h.Arrow.Text = [string][char]$(if ($folded) { 0xE76C } else { 0xE70D })
+        }
+        else { $i.Visibility = if ($folded) { 'Collapsed' } else { 'Visible' } }
+    }
 }
 
 # Barre de sélection de l'arborescence (événement remonté par les parents : seul l'élément visé réagit).
@@ -19931,6 +20039,44 @@ $script:ElevatedError = $null
         if ($tOk -notlike '✓ Réparé à*' -or $tKo -notlike '✕ Échec*') { throw "boutons après correction : « $tOk » et « $tKo »" }
         Write-Log "Autotest : boutons après correction : « $tOk » · « $tKo »"
         $script:FixState.Clear(); Update-FixButtons
+    }
+    & $step 'Parties repliables, étiquette qui suit la correction, points OK affichés' {
+        $click = { param($El) $ev = New-Object Windows.Input.MouseButtonEventArgs ([Windows.Input.Mouse]::PrimaryDevice), 0, 'Left'; $ev.RoutedEvent = [Windows.UIElement]::MouseLeftButtonUpEvent; $El.RaiseEvent($ev) }
+        $panel = New-Object Windows.Controls.StackPanel
+        $h1 = New-SectionHeader '01' 'Essai · 3 à voir' 'E9D9'; $h2 = New-SectionHeader '02' 'Autre' 'E9D9'
+        $a = New-Object Windows.Controls.TextBlock; $b = New-Object Windows.Controls.TextBlock; $c = New-Object Windows.Controls.TextBlock
+        $b.Visibility = 'Collapsed'
+        foreach ($x in $h1, $a, $b, $h2, $c) { [void]$panel.Children.Add($x) }
+        & $click $h1
+        if ("$($a.Visibility)" -ne 'Collapsed' -or "$($c.Visibility)" -ne 'Visible') { throw 'partie non repliée, ou la suivante repliée avec' }
+        & $click $h1
+        if ("$($a.Visibility)" -ne 'Visible' -or "$($b.Visibility)" -ne 'Collapsed') { throw 'partie mal dépliée' }
+        Switch-Fold 'arbre>SUIVI'; Update-TreeFolds
+        if ("$($script:HelpNode.TreeItem.Visibility)" -ne 'Collapsed' -or "$($script:DiagNode.TreeItem.Visibility)" -ne 'Visible') { throw 'section du menu de gauche mal repliée' }
+        Switch-Fold 'arbre>SUIVI'; Update-TreeFolds
+        # Étiquette : en attente, en cours, réparé.
+        $row = New-CheckRow ([pscustomobject]@{ Label = 'Essai'; State = 'err'; Detail = '3 fois en 7 jours'; Fix = 'TimeSync' }) ''
+        foreach ($st in @('queued', 'EN ATTENTE'), @('running', 'EN COURS'), @('ok', 'RÉPARÉ'), @('', 'ERREUR')) {
+            Set-FixState (Get-FixKey 'TimeSync' '' '' 'Essai') $st[0]
+            Set-FixButtonState $row.FindName('Fix')
+            if ($row.FindName('BadgeText').Text -ne $st[1]) { throw "étiquette « $($row.FindName('BadgeText').Text) » au lieu de « $($st[1]) »" }
+        }
+        # Bouton « Afficher aussi les points OK » : vrai clic.
+        $keep = $script:DiagHideOk
+        $pref = (Get-ItemProperty -LiteralPath $DiagDisplayKey -ErrorAction SilentlyContinue).MasquerOK
+        if (-not @($script:DiagResults.Values | ForEach-Object { $_.Rows } | Where-Object State -eq 'ok').Count) { throw 'aucun point OK pour l''essai' }
+        Select-Node $script:DiagNode
+        Set-DiagHideOk $true
+        $count = { @($DiagThemes.Keys | ForEach-Object { $script:DiagBoxes[$_].Children.Count } | Measure-Object -Sum)[0].Sum }
+        $before = & $count
+        $btn = $script:DiagBoxes['::todo'].Children[1].Children[0]
+        $btn.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+        $after = & $count
+        Write-Log "Autotest : points OK : $before bloc(s) masqués, $after affichés, défilement à $([int]$ContentScroll.VerticalOffset)"
+        Set-DiagHideOk $keep
+        if ($null -eq $pref) { Remove-ItemProperty -LiteralPath $DiagDisplayKey -Name MasquerOK -ErrorAction SilentlyContinue }
+        if ($after -le $before) { throw "bouton des points OK sans effet ($before, $after)" }
+        Update-UI; Save-WindowImage (Join-Path $LogDir "AutoTest_$($Stamp)_fleches.png")
     }
     & $step 'Corrections : retirer de la file, tout arrêter, compte rendu, espaces réutilisés, ligne regroupée' {
         $fake2 = @'
@@ -23169,6 +23315,7 @@ function Show-Diag {
     Update-DiagCauses
     foreach ($k in @($DiagThemes.Keys) + @('Monitor', 'Recorder')) { Update-DiagSection $k -Keep }
     Update-DiagEmpty
+    Update-SectionFolds
 }
 
 # Outil lancé pendant une analyse (photo, audit, rapport…) : il attend la fin ; le dire plutôt que griser la barre.
@@ -23212,6 +23359,7 @@ function Update-DiagView([string]$Key) {
     $anchor = if ($ContentScroll.VerticalOffset -gt 0) { Get-ScrollAnchor }
     $script:DiagQuiet = $true
     try { Update-DiagViewNow $Key } finally { $script:DiagQuiet = $false }
+    Update-SectionFolds
     Restore-ScrollAnchor $anchor
 }
 function Update-DiagViewNow([string]$Key) {
@@ -23690,7 +23838,23 @@ function Set-DiagHideOk([bool]$On) {
     catch { Write-Log "Filtre des points OK non enregistré (gardé pour cette fenêtre) : $($_.Exception.Message)" 'WARN' }
     $script:DiagQuiet = $true
     try { Update-DiagTodo; foreach ($k in @($DiagThemes.Keys)) { Update-DiagSection $k } } finally { $script:DiagQuiet = $false }
+    # Les points OK sont dans les thèmes, plus bas dans la page : y aller, sinon le bouton semble ne rien faire.
+    if (-not $On) {
+        $first = @($DiagThemes.Keys | Where-Object { $script:DiagResults.Contains($_) -and @($script:DiagResults[$_].Rows | Where-Object State -eq 'ok').Count }) | Select-Object -First 1
+        if ($first) {
+            # Parties repliées : rouvertes, sinon rien n'apparaîtrait.
+            foreach ($k in @($DiagThemes.Keys)) { $h = $script:DiagBoxes[$k].Children | Select-Object -First 1; if ($h -and $h.Tag -is [hashtable] -and $h.Tag.Section) { (Get-CollapsedGroups).Remove($h.Tag.Key) } }
+            Save-CollapsedGroups
+        }
+    }
+    Update-SectionFolds
+    $n = Get-DiagOkCount
+    Show-Toast $(if ($On) { "$n point(s) OK masqué(s)" } else { "$n point(s) OK affiché(s) dans les thèmes ci-dessous" }) 'info'
+    $ContentPanel.UpdateLayout()
+    if ($On) { $ContentScroll.ScrollToVerticalOffset($script:DiagBoxes['::todo'].TranslatePoint((New-Object Windows.Point 0, 0), $ContentPanel).Y) }
+    elseif ($first) { $ContentScroll.ScrollToVerticalOffset($script:DiagBoxes[$first].TranslatePoint((New-Object Windows.Point 0, 0), $ContentPanel).Y) }
 }
+function Get-DiagOkCount { @($script:DiagResults.Values | ForEach-Object { $_.Rows } | Where-Object { $_ -and $_.State -eq 'ok' }).Count }
 
 function New-DiagTodoCaption([string]$Text) {
     $c = New-Object Windows.Controls.TextBlock
@@ -23709,7 +23873,7 @@ function Update-DiagTodo {
     Add-DiagContent $box (New-SectionHeader '!!' $(if ($n) { "À traiter · $n point(s)" } else { 'À traiter · rien en défaut' }) 'E7BA')
     $tools = New-Object Windows.Controls.WrapPanel
     $tools.Margin = New-Object Windows.Thickness 0, 0, 0, 4
-    $hide = New-IconButton $(if ($script:DiagHideOk) { 'E890' } else { 'ED1A' }) $(if ($script:DiagHideOk) { 'Afficher aussi les points OK' } else { 'Masquer les points OK' }) 'XGhost' 's'
+    $hide = New-IconButton $(if ($script:DiagHideOk) { 'E890' } else { 'ED1A' }) $(if ($script:DiagHideOk) { "Afficher aussi les points OK · $(Get-DiagOkCount)" } else { "Masquer les points OK · $(Get-DiagOkCount)" }) 'XGhost' 's'
     $hide.ToolTip = 'Dans les thèmes ci-dessous, ne garder que les points en défaut (choix gardé au prochain lancement)'
     $hide.Add_Click({ Set-DiagHideOk (-not $script:DiagHideOk) })
     [void]$tools.Children.Add($hide)
@@ -23820,7 +23984,7 @@ function New-HealthGauge($Checks) {
 function Show-Node($Node) { if ($Node -eq $script:CheckNode) { Show-Check } elseif ($Node -eq $script:DiagNode) { Show-Diag } elseif ($script:ServerNode -and $Node -eq $script:ServerNode) { Show-Server } elseif ($script:PosteNode -and $Node -eq $script:PosteNode) { Show-Poste } elseif ($Node.Path -like '::manage:*') { Show-ManageView $Node.Path.Substring(9) } elseif ($Node -eq $script:HelpNode) { Show-Help } elseif ($Node -eq $script:HistNode) { Show-History } else { Show-Folder $Node } }
 
 function Select-Node($Node) {
-    for ($p = $Node; $p; $p = $p.Parent) { $p.TreeItem.IsExpanded = $true }
+    for ($p = $Node; $p; $p = $p.Parent) { $p.TreeItem.IsExpanded = $true; $p.TreeItem.Visibility = 'Visible' }
     # Sélection par l'outil lui-même : vue dessinée tout de suite (l'appelant peut compter dessus).
     if ($Node.TreeItem.IsSelected) { Show-Node $Node }
     else {
@@ -23888,6 +24052,7 @@ function Initialize-Inventory {
     $script:HistNode = & $view '::histo' 'Historique'
     $script:HelpNode = & $view '::aide' 'Aide'
     $script:RootNode.TreeItem.IsExpanded = $true
+    Update-TreeFolds
     # Premier lancement : alertes évaluées juste après l'affichage (Complete-DeferredStartup).
     if (-not $script:DeferInstalled) { Update-Alerts }
 }
@@ -24320,7 +24485,9 @@ function New-CheckGroupRow($Group, [string]$Theme) {
         $k = if ($fix -eq 'AutoRepair') { $fix } else { "$fix|$(Get-RowTargetKey $r)" }
         if ($done.ContainsKey($k)) { continue }
         $done[$k] = $true
-        [void]$more.Children.Add((New-FixButton $fix $Theme $arg "$($r.Label)"))
+        $fb = New-FixButton $fix $Theme $arg "$($r.Label)"
+        [void]$more.Children.Add($fb)
+        Add-RowButton $el $fb
     }
     if ($more.Children.Count) { $more.Visibility = 'Visible' }
     $el
@@ -26142,6 +26309,28 @@ $BtnLook.Add_Click({
         [void]$menu.Items.Add($pub)
     }
     $menu.PlacementTarget = $s; $menu.IsOpen = $true
+})
+# Impr. écran : une fenêtre en administrateur peut empêcher les outils de capture de voir la touche. Si l'outil est toujours
+# au premier plan une demi-seconde après, aucune capture ne s'est ouverte : il l'ouvre lui-même (fenêtres de dialogue comprises).
+function Test-ToolWindowActive {
+    if ($Window.IsActive) { return $true }
+    foreach ($w in $Window.OwnedWindows) { if ($w.IsActive) { return $true } }
+    $false
+}
+$script:SnipTimer = New-Object Windows.Threading.DispatcherTimer
+$script:SnipTimer.Interval = [TimeSpan]::FromMilliseconds(500)
+$script:SnipTimer.Add_Tick({
+    $script:SnipTimer.Stop()
+    if (-not (Test-ToolWindowActive)) { return }
+    try { Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList 'ms-screenclip:' -ErrorAction Stop }
+    catch { Write-Log "Capture d'écran : ouverture impossible : $($_.Exception.Message)" 'WARN'; Show-Toast 'Capture impossible : essayer Windows + Maj + S' 'warn' }
+})
+# Réglage Windows « Impr. écran n'ouvre pas la capture » (0) : la touche copie déjà l'écran, rien à ajouter.
+$script:SnipOnKey = (Test-Path 'Registry::HKEY_CLASSES_ROOT\ms-screenclip') -and "$((Get-ItemProperty 'HKCU:\Control Panel\Keyboard' -ErrorAction SilentlyContinue).PrintScreenKeyForSnippingEnabled)" -ne '0'
+[Windows.EventManager]::RegisterClassHandler([Windows.Window], [Windows.Input.Keyboard]::PreviewKeyUpEvent, [Windows.Input.KeyEventHandler] {
+    param($s, $e)
+    # Test du clavier : la touche y est seulement essayée.
+    if ($e.Key -eq 'Snapshot' -and $script:SnipOnKey -and -not $SelfTest -and -not ($s.Tag -is [hashtable] -and $s.Tag.Hit)) { $script:SnipTimer.Stop(); $script:SnipTimer.Start() }
 })
 # F1 : aide, depuis n'importe quelle vue.
 $Window.Add_PreviewKeyDown({ param($s, $e) if ($e.Key -eq 'F1' -and $script:HelpNode) { $e.Handled = $true; Select-Node $script:HelpNode } })

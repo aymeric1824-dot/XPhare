@@ -39,6 +39,31 @@ function Set-FixButtonState($Button) {
         'err'     { '✕ Échec · réessayer', ("Échec à {0:HH:mm} (détail dans le journal et le panneau « En cours »).`nCliquer pour réessayer : $($t.Base)" -f $s.At) }
         default   { $t.Base, $t.Help }
     }
+    if ($t.Row) { Update-RowBadge $t.Row }
+}
+
+# Étiquette et icône d'une ligne : suivent la correction (en attente, en cours, réparé), au lieu de garder « ERREUR ».
+function Add-RowButton($Row, $Button) {
+    $Button.Tag.Row = $Row.Tag
+    [void]$Row.Tag.Buttons.Add($Button)
+    Set-FixButtonState $Button
+}
+function Update-RowBadge($Look) {
+    $states = @(foreach ($b in $Look.Buttons) { $x = $b.Tag; $f = $script:FixState[(Get-FixKey $x.Fix $x.Theme $x.Arg $x.Label)]; if ($f) { $f } else { @{ State = ''; At = $null } } })
+    # Analyse refaite depuis la correction et point toujours là : il reste en défaut.
+    $seen = if ($Look.Theme -and $script:DiagResults.Contains($Look.Theme)) { $script:DiagResults[$Look.Theme].Time }
+    $fixed = $states.Count -and -not @($states | Where-Object { $_.State -ne 'ok' }).Count
+    $again = $fixed -and -not $Look.Past -and $seen -and @($states | Where-Object { $seen -gt $_.At }).Count
+    $style = if (@($states | Where-Object { $_.State -eq 'running' }).Count) { 'E895', '#5AA9FF', '#10263F', 'EN COURS' }
+             elseif (@($states | Where-Object { $_.State -eq 'queued' }).Count) { 'E823', '#5AA9FF', '#10263F', 'EN ATTENTE' }
+             elseif ($fixed -and $Look.Past) { 'E73E', '#3FB950', '#16301D', 'RÉPARÉ' }
+             elseif ($fixed -and -not $again) { 'E895', '#E3A008', '#3A2C0A', 'À REVÉRIFIER' }
+             else { $Look.Base }
+    $Look.IconText.Text = [string][char][Convert]::ToInt32($style[0], 16)
+    $Look.IconText.Foreground = $Look.BadgeText.Foreground = Get-Brush $style[1]
+    $Look.Icon.Background = $Look.Badge.Background = Get-Brush $style[2]
+    $Look.BadgeText.Text = $style[3]
+    if ($again) { foreach ($b in $Look.Buttons) { $b.Tag.Text.Text = 'Relancer · fait à {0:HH:mm}' -f $script:FixState[(Get-FixKey $b.Tag.Fix $b.Tag.Theme $b.Tag.Arg $b.Tag.Label)].At } }
 }
 # Correction lancée par un clic (ou sortie de la file) : état suivi sur son bouton.
 function Invoke-DiagFixTracked([string]$Id, [string]$Theme, [string]$Arg, [string]$RowLabel, [switch]$Confirmed) {

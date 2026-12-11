@@ -126,6 +126,8 @@ function Test-RowFixedThisSession($Row, [string]$Theme) {
     $arg = if ($Row.PSObject.Properties['FixArg']) { "$($Row.FixArg)" } else { '' }
     $s = $script:FixState[(Get-FixKey $fix $Theme $arg "$($Row.Label)")]
     if (-not $s -or $s.State -ne 'ok') { return $false }
-    "$($Row.Label) $($Row.Detail)" -match '(?i)fois en \d+ jours|\b\d+ jours\b|dernier le \d|depuis le \d'
+    Test-PastOnlyRow $Row
 }
+# Point tiré d'erreurs passées (« 3 fois en 7 jours ») : il reste affiché même réparé.
+function Test-PastOnlyRow($Row) { "$($Row.Label) $($Row.Detail)" -match '(?i)fois en \d+ jours|\b\d+ jours\b|dernier le \d|depuis le \d' }
 #endregion

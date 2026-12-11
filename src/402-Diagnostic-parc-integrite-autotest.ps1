@@ -600,6 +600,44 @@ $script:ElevatedError = $null
         Write-Log "Autotest : boutons après correction : « $tOk » · « $tKo »"
         $script:FixState.Clear(); Update-FixButtons
     }
+    & $step 'Parties repliables, étiquette qui suit la correction, points OK affichés' {
+        $click = { param($El) $ev = New-Object Windows.Input.MouseButtonEventArgs ([Windows.Input.Mouse]::PrimaryDevice), 0, 'Left'; $ev.RoutedEvent = [Windows.UIElement]::MouseLeftButtonUpEvent; $El.RaiseEvent($ev) }
+        $panel = New-Object Windows.Controls.StackPanel
+        $h1 = New-SectionHeader '01' 'Essai · 3 à voir' 'E9D9'; $h2 = New-SectionHeader '02' 'Autre' 'E9D9'
+        $a = New-Object Windows.Controls.TextBlock; $b = New-Object Windows.Controls.TextBlock; $c = New-Object Windows.Controls.TextBlock
+        $b.Visibility = 'Collapsed'
+        foreach ($x in $h1, $a, $b, $h2, $c) { [void]$panel.Children.Add($x) }
+        & $click $h1
+        if ("$($a.Visibility)" -ne 'Collapsed' -or "$($c.Visibility)" -ne 'Visible') { throw 'partie non repliée, ou la suivante repliée avec' }
+        & $click $h1
+        if ("$($a.Visibility)" -ne 'Visible' -or "$($b.Visibility)" -ne 'Collapsed') { throw 'partie mal dépliée' }
+        Switch-Fold 'arbre>SUIVI'; Update-TreeFolds
+        if ("$($script:HelpNode.TreeItem.Visibility)" -ne 'Collapsed' -or "$($script:DiagNode.TreeItem.Visibility)" -ne 'Visible') { throw 'section du menu de gauche mal repliée' }
+        Switch-Fold 'arbre>SUIVI'; Update-TreeFolds
+        # Étiquette : en attente, en cours, réparé.
+        $row = New-CheckRow ([pscustomobject]@{ Label = 'Essai'; State = 'err'; Detail = '3 fois en 7 jours'; Fix = 'TimeSync' }) ''
+        foreach ($st in @('queued', 'EN ATTENTE'), @('running', 'EN COURS'), @('ok', 'RÉPARÉ'), @('', 'ERREUR')) {
+            Set-FixState (Get-FixKey 'TimeSync' '' '' 'Essai') $st[0]
+            Set-FixButtonState $row.FindName('Fix')
+            if ($row.FindName('BadgeText').Text -ne $st[1]) { throw "étiquette « $($row.FindName('BadgeText').Text) » au lieu de « $($st[1]) »" }
+        }
+        # Bouton « Afficher aussi les points OK » : vrai clic.
+        $keep = $script:DiagHideOk
+        $pref = (Get-ItemProperty -LiteralPath $DiagDisplayKey -ErrorAction SilentlyContinue).MasquerOK
+        if (-not @($script:DiagResults.Values | ForEach-Object { $_.Rows } | Where-Object State -eq 'ok').Count) { throw 'aucun point OK pour l''essai' }
+        Select-Node $script:DiagNode
+        Set-DiagHideOk $true
+        $count = { @($DiagThemes.Keys | ForEach-Object { $script:DiagBoxes[$_].Children.Count } | Measure-Object -Sum)[0].Sum }
+        $before = & $count
+        $btn = $script:DiagBoxes['::todo'].Children[1].Children[0]
+        $btn.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+        $after = & $count
+        Write-Log "Autotest : points OK : $before bloc(s) masqués, $after affichés, défilement à $([int]$ContentScroll.VerticalOffset)"
+        Set-DiagHideOk $keep
+        if ($null -eq $pref) { Remove-ItemProperty -LiteralPath $DiagDisplayKey -Name MasquerOK -ErrorAction SilentlyContinue }
+        if ($after -le $before) { throw "bouton des points OK sans effet ($before, $after)" }
+        Update-UI; Save-WindowImage (Join-Path $LogDir "AutoTest_$($Stamp)_fleches.png")
+    }
     & $step 'Corrections : retirer de la file, tout arrêter, compte rendu, espaces réutilisés, ligne regroupée' {
         $fake2 = @'
 param([string]$CmdText, [switch]$Visible, [switch]$Follow, [string[]]$Plan, [switch]$NoElevate)

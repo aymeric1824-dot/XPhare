@@ -42,6 +42,7 @@ function Get-AutoRepairSteps([string]$Theme) {
 
 # Conseils reconnus par mots-clés (libellé et détail), quand l'analyse n'en donne pas.
 $SolutionHints = @(
+    @{ Match = 'Windows.Search|recherche windows'; Text = 'reconstruire l''index de la recherche (Paramètres › Confidentialité et sécurité › Recherche Windows › Options d''indexation avancées)' }
     @{ Match = 'imprim|copieur|spool'; Text = 'débloquer les impressions, puis supprimer et réinstaller l''imprimante avec le pilote du fabricant' }
     @{ Match = 'wi-?fi|sans fil'; Text = 'rapprocher le poste de la borne, mettre à jour le pilote Wi-Fi, oublier puis reconnecter le réseau' }
     @{ Match = 'outlook|messagerie'; Text = 'redémarrer Outlook en mode sans échec (outlook.exe /safe), puis créer un nouveau profil si besoin' }
@@ -49,7 +50,7 @@ $SolutionHints = @(
     @{ Match = 'onedrive|synchro'; Text = 'relancer OneDrive, résoudre les fichiers en conflit, vérifier la place sur le disque' }
     @{ Match = 'pilote|driver|périphérique'; Text = 'mettre à jour le pilote (« Mises à jour du constructeur »), sinon le désinstaller et redémarrer' }
     @{ Match = 'disque|stockage|ssd'; Text = 'vérifier le disque et sauvegarder les données ; libérer de la place si le disque est plein' }
-    @{ Match = 'son|audio|micro|haut-parleur|casque'; Text = 'vérifier le périphérique par défaut (Paramètres › Son), redémarrer le son, mettre à jour le pilote audio' }
+    @{ Match = '\b(son|audio|micros?|microphone|haut-parleurs?|casque)\b'; Text = 'vérifier le périphérique par défaut (Paramètres › Son), redémarrer le son, mettre à jour le pilote audio' }
     @{ Match = 'caméra|webcam'; Text = 'autoriser la caméra (Confidentialité), vérifier le cache ou la touche de la caméra, mettre à jour son pilote' }
     @{ Match = 'mot de passe|compte|verrouill'; Text = 'vérifier le compte avec l''administrateur, puis supprimer les identifiants enregistrés obsolètes' }
     @{ Match = 'licence|activation|abonnement'; Text = 'vérifier la licence dans le portail de l''éditeur, puis se déconnecter et se reconnecter au logiciel' }

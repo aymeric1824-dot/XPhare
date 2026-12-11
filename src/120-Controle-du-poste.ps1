@@ -202,7 +202,15 @@ function Get-PosteChecks($LastRun) {
     if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') { $reboot += 'Windows Update' }
     if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') { $reboot += 'composants Windows' }
     if ($renamed) { $reboot += 'nouveau nom du PC' }
-    if ($reboot.Count) { & $add 'Redémarrage' 'warn' "En attente : $($reboot -join ', ')" 'redémarrer pour terminer les installations, puis relancer le contrôle' 'Reboot' }
+    if ($reboot.Count) {
+        # Ce qui attend, et depuis quand : sans cela, une nouvelle mise à jour passe pour un redémarrage qui n'a servi à rien.
+        $boot = (Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).LastBootUpTime
+        $asked = @(if ($boot) { Get-WinEvent -FilterHashtable @{ LogName = 'Setup'; Id = 4; StartTime = $boot } -MaxEvents 40 -ErrorAction SilentlyContinue })
+        $kb = @($asked | ForEach-Object { if ("$($_.Properties[0].Value)" -match 'KB\d+') { $Matches[0] } } | Sort-Object -Unique)
+        $why = if ($asked.Count) { ' · demandé le {0:dd/MM à HH:mm}{1}, après le démarrage du {2:dd/MM à HH:mm}' -f $asked[0].TimeCreated, $(if ($kb.Count) { " par $($kb -join ', ')" }), $boot }
+               elseif ($boot) { ' · dernier démarrage le {0:dd/MM à HH:mm}' -f $boot }
+        & $add 'Redémarrage' 'warn' "En attente : $($reboot -join ', ')$why" 'redémarrer (Démarrer › Redémarrer) pour terminer les installations, puis relancer le contrôle' 'Reboot'
+    }
     else { & $add 'Redémarrage' 'ok' 'Aucun redémarrage en attente' }
 
     $disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$env:SystemDrive'" -ErrorAction SilentlyContinue
@@ -314,8 +322,8 @@ function New-CheckRow($Check, [string]$Theme, [switch]$NoFix) {
 <Border Margin="0,0,12,8" Padding="14,10" CornerRadius="8" BorderThickness="1" Background="#131316" BorderBrush="#24242A">
   <Grid>
     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <Border Width="30" Height="30" CornerRadius="15" Background="$($style[2])" Margin="0,0,14,0">
-      <TextBlock Text="&#x$($style[0]);" FontFamily="$IconFont" FontSize="12" Foreground="$($style[1])" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    <Border Name="IconBox" Width="30" Height="30" CornerRadius="15" Background="$($style[2])" Margin="0,0,14,0">
+      <TextBlock Name="IconText" Text="&#x$($style[0]);" FontFamily="$IconFont" FontSize="12" Foreground="$($style[1])" HorizontalAlignment="Center" VerticalAlignment="Center"/>
     </Border>
     <StackPanel Grid.Column="1" VerticalAlignment="Center">
       <TextBlock Name="LabelText" FontWeight="Bold" FontSize="13" Foreground="#F4F4F6" TextWrapping="Wrap"/>
@@ -323,8 +331,8 @@ function New-CheckRow($Check, [string]$Theme, [switch]$NoFix) {
       <TextBlock Name="SolText" FontSize="11.5" Foreground="#D8D8DE" Margin="0,5,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
       <WrapPanel Name="More" Margin="0,2,0,0" Visibility="Collapsed"/>
     </StackPanel>
-    <Border Grid.Column="2" CornerRadius="9" Padding="8,2" Background="$($style[2])" VerticalAlignment="Center" Margin="12,0,0,0">
-      <TextBlock Text="$($style[3])" FontFamily="Consolas" FontSize="9.5" FontWeight="Bold" Foreground="$($style[1])"/>
+    <Border Name="BadgeBox" Grid.Column="2" CornerRadius="9" Padding="8,2" Background="$($style[2])" VerticalAlignment="Center" Margin="12,0,0,0">
+      <TextBlock Name="BadgeText" Text="$($style[3])" FontFamily="Consolas" FontSize="9.5" FontWeight="Bold" Foreground="$($style[1])"/>
     </Border>
     <Button Name="Fix" Grid.Column="3" Style="{DynamicResource XGhost}" Padding="10,5" FontSize="11" Margin="12,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
       <StackPanel Orientation="Horizontal"><TextBlock Name="FixIcon" Text="&#xE90F;" FontFamily="$IconFont" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0"/><TextBlock Name="FixText" VerticalAlignment="Center"/></StackPanel>
@@ -336,8 +344,15 @@ function New-CheckRow($Check, [string]$Theme, [switch]$NoFix) {
     # repris par les corrections pour retrouver la ligne après la nouvelle analyse.
     $row.FindName('LabelText').Text = if ($Check.PSObject.Properties['Display'] -and $Check.Display) { $Check.Display } else { $Check.Label }
     $row.FindName('DetailText').Text = $Check.Detail
+    $row.Tag = @{ Badge = $row.FindName('BadgeBox'); BadgeText = $row.FindName('BadgeText'); Icon = $row.FindName('IconBox'); IconText = $row.FindName('IconText')
+                  Base = $style; Past = (Test-PastOnlyRow $Check); Theme = $Theme; Buttons = New-Object System.Collections.ArrayList }
     # Corrigé pendant la séance, encore signalé par d'anciennes erreurs : dit clairement, hors score.
-    if ($Theme -and (Test-RowFixedThisSession $Check $Theme)) { $row.FindName('DetailText').Text = "$($Check.Detail) · corrigé pendant la séance : ne compte plus dans le score (les anciennes erreurs restent dans le journal de Windows le temps de la période)" }
+    # L'historique (« déjà essayé », « revenu après… ») et la solution la contrediraient : retirés.
+    $fixedNow = [bool]($Theme -and (Test-RowFixedThisSession $Check $Theme))
+    if ($fixedNow) {
+        $kept = @("$($Check.Detail)" -split ' · ' | Where-Object { $_ -notmatch '^(revenu après|revient|déjà réglé|déjà essayé|déjà réparé|plus de correction|en défaut depuis)' })
+        $row.FindName('DetailText').Text = "$($kept -join ' · ') · corrigé pendant la séance : ces erreurs datent d'avant et ne comptent plus dans le score"
+    }
     # Mode explique-moi : ce que veut dire le point et ce que ferait la correction proposée.
     if ($script:ExplainMode -and $state -ne 'ok') {
         $why = Get-PointExplanation $Check $Theme
@@ -354,7 +369,7 @@ function New-CheckRow($Check, [string]$Theme, [switch]$NoFix) {
         [void]$more.Children.Add($hb); $more.Visibility = 'Visible'
     }
     if ($NoFix) { return $row }
-    if ($Check.PSObject.Properties['Solution'] -and $Check.Solution) {
+    if (-not $fixedNow -and $Check.PSObject.Properties['Solution'] -and $Check.Solution) {
         $sol = $row.FindName('SolText')
         $sol.Inlines.Clear()
         $head = New-Object Windows.Documents.Run 'Solution : '; $head.Foreground = Get-Brush $style[1]; $head.FontWeight = 'Bold'
@@ -370,6 +385,7 @@ function New-CheckRow($Check, [string]$Theme, [switch]$NoFix) {
     if ($fix -and $DiagFixes.Contains($fix)) {
         $b = $row.FindName('Fix')
         Set-FixButton $b $row.FindName('FixIcon') $row.FindName('FixText') $fix $Theme $arg $Check.Label
+        Add-RowButton $row $b
         $b.Visibility = 'Visible'
     }
     if ($state -ne 'ok' -and ($fix -eq 'AutoRepair' -or -not $fix) -and -not ($Check.PSObject.Properties['Solution'] -and $Check.Solution)) {
