@@ -1,8 +1,8 @@
 {
-    "version":  "2026.12.11.4",
+    "version":  "2026.12.11.5",
     "fichier":  "XPhare.ps1",
-    "sha256":  "B9DB1820B190DA6A9324322B65498A7BB6A9AC52614427ADB8963C7209F239E5",
+    "sha256":  "F2833BB96106B21B7701397E05025EA4E4B9F2D3FCEE93C8272A3E602F3B988C",
     "date":  "2026-12-11",
     "signe":  false,
-    "notes":  "Fichiers d\u0027état et dates mieux protégés, contrôles illisibles maintenant signalés, vérification automatique du code avant chaque version."
+    "notes":  "Sept familles de defauts de plus verifiees a chaque construction ; cle USB, veille et echecs d ecriture mieux signales"
 }

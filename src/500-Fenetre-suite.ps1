@@ -201,7 +201,7 @@ function Set-UiZoom([double]$Z, [switch]$NoSave) {
     $script:UiZoom = $Z
     $Shell.LayoutTransform = New-Object Windows.Media.ScaleTransform $Z, $Z
     if (-not $NoSave) {
-        try { if (-not (Test-Path $ThemeKey)) { New-Item -Path $ThemeKey -Force | Out-Null }; Set-ItemProperty $ThemeKey Zoom ([int]($Z * 100)) -Type DWord } catch { }
+        try { if (-not (Test-Path $ThemeKey)) { New-Item -Path $ThemeKey -Force -ErrorAction Stop | Out-Null }; Set-ItemProperty $ThemeKey Zoom ([int]($Z * 100)) -Type DWord -ErrorAction Stop } catch { }
     }
 }
 function Step-UiZoom([int]$Dir) {
@@ -242,7 +242,7 @@ $BtnLook.Add_Click({
     $th.Header = if ($script:LightTheme) { 'Thème sombre (au prochain lancement)' } else { 'Thème clair (au prochain lancement)' }
     $th.Add_Click({
         $next = if ($script:LightTheme) { 'Sombre' } else { 'Clair' }
-        try { if (-not (Test-Path $ThemeKey)) { New-Item -Path $ThemeKey -Force | Out-Null }; Set-ItemProperty $ThemeKey Theme $next }
+        try { if (-not (Test-Path $ThemeKey)) { New-Item -Path $ThemeKey -Force -ErrorAction Stop | Out-Null }; Set-ItemProperty $ThemeKey Theme $next -ErrorAction Stop }
         catch { Show-Toast 'Thème non enregistré' 'err'; return }
         Write-Log "Apparence : thème $($next.ToLower()) au prochain lancement de l'outil."
         Show-Toast "Thème $($next.ToLower()) : relancer l'outil pour l'appliquer" 'info'

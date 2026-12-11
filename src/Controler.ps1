@@ -155,6 +155,168 @@ foreach ($x in Find-Noeud 'ConvertExpressionAst') {
     if (-not $protege -and $p -and $p.Extent.Text -notmatch "match '\^\\d\{4\}-|Get-JournalEntries|Get-DiagHistoryRows") { Add-Defaut 'date non vérifiée' $x.Extent.StartLineNumber "$($p.Name) : $($x.Extent.Text)" }
 }
 
+# Fonction qui contient un élément ($null au niveau du script), et noms de variables définis dans un morceau de code.
+function Get-Fonction($x) { while ($x) { if ($x -is [Management.Automation.Language.FunctionDefinitionAst]) { return $x }; $x = $x.Parent } }
+$definis = @{}; $lues = @{}
+function Read-Variables([string]$Cle, $Racine) {
+    if ($definis.ContainsKey($Cle)) { return }
+    $d = @{}; $l = @{}
+    foreach ($x in $Racine.FindAll({ $true }, $true)) {
+        $v = $null
+        switch ($x.GetType().Name) {
+            'AssignmentStatementAst' { foreach ($z in $x.Left.FindAll({ param($n) $n -is [Management.Automation.Language.VariableExpressionAst] }, $true)) { $d[($z.VariablePath.UserPath -replace '^(script|local):', '')] = 1 } }
+            'ForEachStatementAst'    { $d[$x.Variable.VariablePath.UserPath] = 1 }
+            'ParameterAst'           { $d[$x.Name.VariablePath.UserPath] = 1 }
+            'VariableExpressionAst'  { $v = $x.VariablePath.UserPath -replace '^(script|local):', '' }
+        }
+        if ($v -and $v -notmatch $automatiques -and -not $l.ContainsKey($v)) { $l[$v] = $x.Extent.StartLineNumber }
+    }
+    $definis[$Cle] = $d; $lues[$Cle] = $l
+}
+$automatiques = '^((env|using|function|global|variable):.*|_|args|this|true|false|null|input|matches|error|host|home|pid|pshome|psversiontable|psscriptroot|pscommandpath|myinvocation|lastexitcode|pwd|psitem|\?|\$|\^|psboundparameters|sender|executioncontext|stacktrace|profile|ofs|psculture|psuiculture|\w+preference)$'
+$auScript = @{}
+foreach ($x in Find-Noeud 'AssignmentStatementAst') {
+    $dansFn = [bool](Get-Fonction $x)
+    foreach ($z in $x.Left.FindAll({ param($n) $n -is [Management.Automation.Language.VariableExpressionAst] }, $true)) {
+        if ($z.VariablePath.UserPath -match '^script:(.+)') { $auScript[$Matches[1]] = 1 } elseif (-not $dansFn) { $auScript[$z.VariablePath.UserPath] = 1 }
+    }
+}
+foreach ($x in Find-Noeud 'ForEachStatementAst') { if (-not (Get-Fonction $x)) { $auScript[$x.Variable.VariablePath.UserPath] = 1 } }
+
+# --- 11. Variable de l'outil lue en arrière-plan sans y être transmise : elle y est vide, sans message.
+function Find-Absentes([string[]]$Cles, [string[]]$Transmises, [int]$Ligne) {
+    $d = @{}; foreach ($k in $Cles) { foreach ($v in $definis[$k].GetEnumerator()) { $d[$v.Key] = 1 } }
+    foreach ($k in $Cles) {
+        foreach ($v in $lues[$k].GetEnumerator()) {
+            if ($d.ContainsKey($v.Key) -or $v.Key -in $Transmises -or $lignes[$v.Value - 1] -match '# controle-ok : \S') { continue }
+            Add-Defaut 'variable absente en arrière-plan' $Ligne "`$$($v.Key), lue ligne $($v.Value)"
+        }
+    }
+}
+function Read-Appelees([string[]]$Departs) { foreach ($g in @(Get-Appelees $Departs)) { Read-Variables $g $fonctions[$g]; $g } }
+$transmisesThemes = @()
+foreach ($c in $commandes | Where-Object { $_.GetCommandName() -in 'Invoke-InBackground', 'Start-InBackground' }) {
+    $bloc = Get-Argument $c 'Script'; $liste = Get-Argument $c 'Functions'; $vars = Get-Argument $c 'Variables'
+    $passees = @(if ($vars) { foreach ($h in $vars.FindAll({ param($n) $n -is [Management.Automation.Language.HashtableAst] }, $true)) { $h.KeyValuePairs | ForEach-Object { $_.Item1.Extent.Text } } })
+    $fnParente = Get-Fonction $c
+    if ($fnParente -and $fnParente.Name -eq 'Invoke-DiagTheme') { $transmisesThemes = $passees }
+    if (-not $bloc -or $bloc.GetType().Name -ne 'ScriptBlockExpressionAst') { continue }
+    if ($vars -and -not $passees.Count -and $vars.Extent.Text -notmatch '^@\{\s*\}$') { continue }   # table préparée ailleurs
+    $cle = "bloc$($c.Extent.StartOffset)"; Read-Variables $cle $bloc
+    Find-Absentes (@($cle) + @(Read-Appelees @(if ($liste) { Get-Noms $liste.Extent.Text }))) $passees $c.Extent.StartLineNumber
+}
+if (-not $transmisesThemes.Count) { Add-Defaut 'contrôle impossible' 1 'variables transmises aux thèmes introuvables : adapter Controler.ps1' }
+foreach ($h in Find-Noeud 'HashtableAst') {
+    $cle = @{}; foreach ($kv in $h.KeyValuePairs) { $cle[$kv.Item1.Extent.Text] = $kv.Item2.Extent.Text }
+    if ("$($cle['Fn'])" -notmatch "^'(Get-Diag\w+)'$") { continue }
+    $fn = $Matches[1]
+    Find-Absentes @(Read-Appelees (@($fn, 'Get-MainIPv4') + $listes['DiagHelpers'] + @(if ($cle['Needs']) { Get-Noms $cle['Needs'] }))) $transmisesThemes $h.Extent.StartLineNumber
+}
+
+# --- 12. Résultat unique : sous PowerShell 5.1, un objet seul n'a pas de .Count. Entourer l'affectation de @( ).
+$renvoieListe = @{}
+foreach ($f in $fonctions.Values) { if ($f.Body.Extent.Text -match '(?m)(^|return|;)\s*, ?[\$@]') { $renvoieListe[$f.Name] = $true } }
+function Test-SansTableau($Droite) {
+    if ($Droite -is [Management.Automation.Language.ForEachStatementAst]) { return $true }
+    if ($Droite -is [Management.Automation.Language.IfStatementAst]) { return $Droite.Extent.Text -match '@\(|\|' }
+    if ($Droite -isnot [Management.Automation.Language.PipelineAst]) { return $false }
+    $e = $Droite.PipelineElements
+    if ($e.Count -gt 1) { return $e[$e.Count - 1].Extent.Text -notmatch '(?i)-First 1\b|-Last 1\b|^Measure-Object|^ConvertTo-Json|^ConvertFrom-Json|^Out-' }
+    if ($e[0] -isnot [Management.Automation.Language.CommandAst]) { return $false }
+    if ("$($e[0].InvocationOperator)" -eq 'Ampersand') { return $true }
+    $g = $e[0].GetCommandName()
+    $g -and $fonctions.ContainsKey($g) -and -not $renvoieListe.ContainsKey($g)
+}
+foreach ($f in $fonctions.Values) {
+    $risque = @{}; $sur = @{}
+    foreach ($x in $f.FindAll({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] }, $true)) {
+        if ($x.Left -isnot [Management.Automation.Language.VariableExpressionAst] -or "$($x.Operator)" -ne 'Equals') { continue }
+        $v = $x.Left.VariablePath.UserPath
+        if (Test-SansTableau $x.Right) { $risque[$v] = $x.Extent.StartLineNumber } elseif ($x.Right.Extent.Text -match "^@\(\s*\`$$([regex]::Escape($v))\s*\)$") { $sur[$v] = $true }
+    }
+    if (-not $risque.Count) { continue }
+    foreach ($x in $f.FindAll({ param($n) $n -is [Management.Automation.Language.MemberExpressionAst] -and "$($n.Member)" -eq 'Count' }, $true)) {
+        if ($x.Expression -isnot [Management.Automation.Language.VariableExpressionAst]) { continue }
+        $v = $x.Expression.VariablePath.UserPath
+        if (-not $risque.ContainsKey($v) -or $sur.ContainsKey($v) -or $lignes[$risque[$v] - 1] -match '# controle-ok : \S') { continue }
+        Add-Defaut 'résultat unique mal compté' $x.Extent.StartLineNumber "$($f.Name) : `$$v (affectée ligne $($risque[$v]))"
+    }
+}
+
+# --- 13. Écriture dans un try sans -ErrorAction Stop : son échec n'atteint jamais le catch et passe pour réussi.
+$ecritures = 'Set-ItemProperty', 'New-ItemProperty', 'Copy-Item', 'Move-Item', 'New-Item', 'Set-Content', 'Rename-Item', 'Start-Service', 'Set-Service', 'Restart-Service', 'Register-ScheduledTask', 'Set-Acl', 'Export-Csv', 'Import-Csv', 'Compress-Archive', 'Expand-Archive'
+foreach ($c in $commandes) {
+    if ($c.GetCommandName() -notin $ecritures -or $c.Extent.Text -match '-ErrorAction') { continue }
+    $x = $c.Parent
+    while ($x) {
+        if ($x -is [Management.Automation.Language.TryStatementAst] -and $x.CatchClauses.Count -and $c.Extent.EndOffset -le $x.Body.Extent.EndOffset) { Add-Defaut 'échec jamais vu' $c.Extent.StartLineNumber $c.Extent.Text; break }
+        $x = $x.Parent
+    }
+}
+
+# --- 14. Deux fonctions de même nom au même niveau : la seconde remplace la première.
+$noms = @{}
+foreach ($f in Find-Noeud 'FunctionDefinitionAst') {
+    $x = $f.Parent; while ($x.Parent -and $x -isnot [Management.Automation.Language.ScriptBlockAst]) { $x = $x.Parent }
+    $k = "$($x.Extent.StartOffset)|$($x.Extent.EndOffset)|$($f.Name)"
+    if ($noms.ContainsKey($k)) { Add-Defaut 'fonction en double' $f.Extent.StartLineNumber "$($f.Name), déjà ligne $($noms[$k])" }
+    $noms[$k] = $f.Extent.StartLineNumber
+}
+
+# --- 15. Paramètre inconnu d'une commande de Windows (échec à l'exécution seulement).
+$cmdlets = @{}
+foreach ($c in $commandes) {
+    $g = $c.GetCommandName()
+    if ($fonctions.ContainsKey($g)) { continue }
+    if (-not $cmdlets.ContainsKey($g)) {
+        $k = Get-Command $g -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ("$($k.CommandType)" -eq 'Alias') { $k = $k.ResolvedCommand }
+        $cmdlets[$g] = if ("$($k.CommandType)" -in 'Cmdlet', 'Function' -and $k.Parameters) { @($k.Parameters.Keys) + @($k.Parameters.Values | ForEach-Object { $_.Aliases }) } else { $null }
+    }
+    if (-not $cmdlets[$g] -or $g -match '-ItemProperty$') { continue }   # -Type du registre : paramètre dynamique
+    foreach ($e in $c.CommandElements) {
+        if ($e -is [Management.Automation.Language.CommandParameterAst] -and -not @($cmdlets[$g] | Where-Object { $_ -like "$($e.ParameterName)*" }).Count) { Add-Defaut 'paramètre inconnu' $e.Extent.StartLineNumber "$g -$($e.ParameterName)" }
+    }
+}
+
+# --- 16. Variable réservée de PowerShell écrasée, ou « continue » / « break » hors d'une boucle (arrête plus que prévu).
+foreach ($x in Find-Noeud 'AssignmentStatementAst', 'ForEachStatementAst', 'ParameterAst') {
+    $v = switch ($x.GetType().Name) { 'ForEachStatementAst' { $x.Variable } 'ParameterAst' { $x.Name } default { $x.Left } }
+    if ($v -is [Management.Automation.Language.VariableExpressionAst] -and $v.VariablePath.UserPath -in 'args', 'input', 'matches', 'event', 'error', 'host', 'pid', 'profile', 'home', 'this') { Add-Defaut 'variable réservée' $x.Extent.StartLineNumber "`$$($v.VariablePath.UserPath)" }
+}
+$arrets = 'ForEachStatementAst', 'ForStatementAst', 'WhileStatementAst', 'DoWhileStatementAst', 'DoUntilStatementAst', 'SwitchStatementAst', 'ScriptBlockExpressionAst', 'FunctionDefinitionAst', 'TrapStatementAst'
+foreach ($n in Find-Noeud 'ContinueStatementAst', 'BreakStatementAst') {
+    $x = $n.Parent; while ($x -and $x.GetType().Name -notin $arrets) { $x = $x.Parent }
+    if (-not $x -or $x.GetType().Name -in 'ScriptBlockExpressionAst', 'FunctionDefinitionAst') { Add-Defaut 'arrêt hors boucle' $n.Extent.StartLineNumber $n.Extent.Text }
+}
+
+# --- 17. Bouton ou événement qui utilise une variable locale de la fonction : elle n'existe plus quand on clique.
+# --- 18. Script fabriqué (texte @"…"@) où une variable n'existe pas ici : $ oublié d'être protégé par `, il devient vide.
+foreach ($m in Find-Noeud 'InvokeMemberExpressionAst') {
+    if ("$($m.Member)" -notmatch '^add_' -or -not $m.Arguments -or $m.Arguments[0] -isnot [Management.Automation.Language.ScriptBlockExpressionAst]) { continue }
+    $f = Get-Fonction $m; if (-not $f) { continue }
+    $cle = "ev$($m.Extent.StartOffset)"; Read-Variables $cle $m.Arguments[0]; Read-Variables "f$($f.Extent.StartOffset)" $f
+    # Définies par la fonction en dehors de cet événement.
+    $locales = @{}
+    foreach ($x in $f.FindAll({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -or $n -is [Management.Automation.Language.ParameterAst] -or $n -is [Management.Automation.Language.ForEachStatementAst] }, $true)) {
+        if ($x.Extent.StartOffset -ge $m.Arguments[0].Extent.StartOffset -and $x.Extent.EndOffset -le $m.Arguments[0].Extent.EndOffset) { continue }
+        $v = switch ($x.GetType().Name) { 'ForEachStatementAst' { $x.Variable } 'ParameterAst' { $x.Name } default { $x.Left } }
+        if ($v -is [Management.Automation.Language.VariableExpressionAst] -and $v.VariablePath.UserPath -notmatch ':') { $locales[$v.VariablePath.UserPath] = 1 }
+    }
+    foreach ($e in $lues[$cle].GetEnumerator()) { $v = $e.Key; if ($locales.ContainsKey($v) -and -not $definis[$cle].ContainsKey($v) -and -not $auScript.ContainsKey($v)) { Add-Defaut 'variable perdue au clic' $e.Value "$($f.Name) : `$$v" } }
+}
+foreach ($s in Find-Noeud 'ExpandableStringExpressionAst') {
+    if ("$($s.StringConstantType)" -ne 'DoubleQuotedHereString') { continue }
+    $f = Get-Fonction $s; $ici = @{}
+    if ($f) { Read-Variables "f$($f.Extent.StartOffset)" $f; $ici = $definis["f$($f.Extent.StartOffset)"] }
+    foreach ($ne in $s.NestedExpressions) {
+        foreach ($v in $ne.FindAll({ param($n) $n -is [Management.Automation.Language.VariableExpressionAst] }, $true)) {
+            $u = $v.VariablePath.UserPath -replace '^script:', ''
+            if ($u -notmatch $automatiques -and -not $ici.ContainsKey($u) -and -not $auScript.ContainsKey($u)) { Add-Defaut 'variable vide dans un script' $v.Extent.StartLineNumber "`$$u" }
+        }
+    }
+}
+
 # --- 10. Fin de ligne abîmée (retour chariot seul) : décale les numéros de ligne et peut casser un texte.
 if ($texte -match "`r(?!`n)") { Add-Defaut 'fin de ligne abîmée' 1 'retour chariot seul dans un module' }
 

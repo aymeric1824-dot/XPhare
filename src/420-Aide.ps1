@@ -214,7 +214,7 @@ function Show-History {
     $ContentPanel.Children.Clear()
     Start-TitleTransition
     $script:History = @(Get-InterventionHistory)
-    $st = Get-InterventionStats $script:History
+    $st = Get-InterventionStats $script:History  # controle-ok : objet avec sa propre valeur Count
     $card = {
         param([string]$Title, [string]$Body)
         $c = New-Xaml @"

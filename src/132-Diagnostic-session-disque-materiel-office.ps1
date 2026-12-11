@@ -400,8 +400,8 @@ function Get-DiagOffice {
     elseif ($why) { & $add 'Caméra' 'err' "Accès bloqué $why · $(($cams | ForEach-Object FriendlyName) -join ', ')" $(if ($why -notlike '*stratégie*') { 'CamAllow' }) }
     else { & $add 'Caméra' 'ok' (($cams | ForEach-Object FriendlyName) -join ', ') }
 
-    $mics = & $endpoints 'Capture'
-    $outs = & $endpoints 'Render'
+    $mics = @(& $endpoints 'Capture')
+    $outs = @(& $endpoints 'Render')
     $why = & $blocked 'microphone' 'LetAppsAccessMicrophone'
     $audio = Get-Service Audiosrv -ErrorAction SilentlyContinue
     if ("$($audio.Status)" -ne 'Running') { & $add 'Son et micro' 'err' 'Service audio de Windows arrêté : plus aucun son ni micro' 'Audiosrv' }

@@ -81,7 +81,7 @@ function Get-PosteMemory($Visits, [string]$Pc, [string]$Client, [datetime]$Now, 
     $past = @($Visits | Where-Object { $_.Date -lt $Now.AddHours(-$VisitRecentHours) })
     $mine = @($past | Where-Object Poste -eq $Pc | Sort-Object Date)
     $last = if ($mine.Count) { $mine[-1] } else { $null }
-    $clientVisits = if ($Client) { @($past | Where-Object Client -eq $Client) } else { @() }
+    $clientVisits = @(if ($Client) { $past | Where-Object Client -eq $Client })
     $freeDelta = $null
     if ($last -and "$($last.FreeGB)" -match '^\d+([.,]\d+)?$' -and $null -ne $FreeGB) { $freeDelta = [math]::Round([double]$FreeGB - [double]("$($last.FreeGB)" -replace ',', '.'), 1) }
     [pscustomobject]@{

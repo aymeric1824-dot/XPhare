@@ -124,7 +124,7 @@ function Get-IntegrityState {
     if (-not $j) { return @{ State = 'suspect' } }
     $saved = @{}; foreach ($f in @($j.Files)) { $saved["$($f.Path)".ToLowerInvariant()] = "$($f.Hash)" }
     $now = @{}; foreach ($t in Get-IntegrityTargets) { $now[$t.ToLowerInvariant()] = (Get-FileHash -LiteralPath $t -Algorithm SHA256).Hash }
-    $changed = Compare-Integrity $saved $now
+    $changed = @(Compare-Integrity $saved $now)
     @{ State = $(if ($changed.Count) { 'changed' } else { 'ok' }); Changed = $changed; Date = "$($j.Date)" }
 }
 function Test-ToolIntegrity {

@@ -258,7 +258,7 @@ function Add-JournalEntry($Item, [string]$Text, [bool]$Failed) {
         New-Item -ItemType Directory -Path (Split-Path $JournalFile) -Force -ErrorAction SilentlyContinue | Out-Null
         # Journal d'une version précédente, sans les colonnes de durée : réécrit avec (Export-Csv -Append refuserait).
         if (-not $new -and (Get-Content -LiteralPath $JournalFile -TotalCount 1 -Encoding UTF8) -notmatch '"Debut"') {
-            $old = @(Import-Csv -LiteralPath $JournalFile -Delimiter ';' -Encoding UTF8)
+            $old = @(Import-Csv -LiteralPath $JournalFile -Delimiter ';' -Encoding UTF8 -ErrorAction Stop)
             Write-StateCsv $JournalFile @($old | Select-Object Date, Compte, Type, Element, Etat, Resultat, @{ n = 'Debut'; e = { '' } }, @{ n = 'Secondes'; e = { '' } })
         }
         $end = Get-Date

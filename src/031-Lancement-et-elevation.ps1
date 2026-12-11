@@ -78,7 +78,7 @@ function Start-AndWait {
         $rootId = $p.Id
         $busy = {
             foreach ($c in Get-ChildPids (@($rootId) + @($tracked))) { [void]$tracked.Add($c) }
-            $alive = Get-AlivePids @($tracked)
+            $alive = @(Get-AlivePids @($tracked))
             if ($alive.Count) { Test-Stall $stall $alive $stallName; & $flagStall }
             if ($alive.Count -and (Test-StopRequested)) { Stop-ProcessTree $alive; return $false }
             $alive.Count -gt 0
@@ -287,7 +287,7 @@ function Save-FollowDetail([string]$followFile) {
         $keep = Join-Path $LogDir ('Detail_{0}_{1:HHmmss}.txt' -f $name.Substring(0, [Math]::Min(40, $name.Length)), (Get-Date))
         try {
             $lines = @(Get-Content -LiteralPath $followFile -Encoding UTF8 -ErrorAction Stop | ForEach-Object { if ($_ -match '^[LS]\|(.*)$') { $Matches[1] -replace '^(\d+)\|(\d+)\|', '$1/$2  ' } })
-            if ($lines.Count) { Set-Content -LiteralPath $keep -Value $lines -Encoding UTF8; $script:ElevatedDetail = $keep }
+            if ($lines.Count) { Set-Content -LiteralPath $keep -Value $lines -Encoding UTF8 -ErrorAction Stop; $script:ElevatedDetail = $keep }
         } catch {}
         Remove-Item -LiteralPath $followFile -Force -ErrorAction SilentlyContinue
     }

@@ -131,7 +131,7 @@ function Get-PrivacyChoice {
 
 # Applique les réglages avec un relevé d'annulation (même mécanisme que les corrections du diagnostic).
 function Set-PrivacyTweaks($Prep) {
-    $keys = if ($Prep -and $Prep.Keys) { @($Prep.Keys) } else { Get-PrivacyDefaultKeys }
+    $keys = @(if ($Prep -and $Prep.Keys) { $Prep.Keys } else { Get-PrivacyDefaultKeys })
     if (-not $keys.Count) { return 'Aucun réglage choisi' }
     $res = Get-ResultFile 'Protection'
     $body = (New-ProtectionScript 'Privacy' $DiagFixes.Privacy.Label 'Security' (Get-FixProtection 'Privacy') $res) + "`r`n" + (New-PrivacyScript $keys)

@@ -267,8 +267,8 @@ function Get-CollapsedGroups {
 }
 function Save-CollapsedGroups {
     try {
-        if (-not (Test-Path $ViewPrefKey)) { New-Item -Path $ViewPrefKey -Force | Out-Null }
-        Set-ItemProperty $ViewPrefKey GroupesReplies ([string[]]@($script:CollapsedGroups.Keys)) -Type MultiString
+        if (-not (Test-Path $ViewPrefKey)) { New-Item -Path $ViewPrefKey -Force -ErrorAction Stop | Out-Null }
+        Set-ItemProperty $ViewPrefKey GroupesReplies ([string[]]@($script:CollapsedGroups.Keys)) -Type MultiString -ErrorAction Stop
     }
     catch { }
 }

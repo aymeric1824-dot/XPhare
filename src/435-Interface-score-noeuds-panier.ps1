@@ -176,7 +176,7 @@ function Export-TroubleReport {
     $name = 'Depannage_{0}_{1:yyyyMMdd_HHmm}' -f $env:COMPUTERNAME, (Get-Date)
     $stage = Join-Path $WorkDir $name
     try {
-        New-Item -ItemType Directory -Path $stage -Force | Out-Null
+        New-Item -ItemType Directory -Path $stage -Force -ErrorAction Stop | Out-Null
         $copy = {
             param($Src, $Dst)
             New-Item -ItemType Directory -Path (Split-Path $Dst) -Force -ErrorAction SilentlyContinue | Out-Null
@@ -409,7 +409,7 @@ function Update-FollowCard($Item) {
     else { $step.Foreground = Get-Brush '#D8D8DE' }
     $plan = $c.FindName('Plan')
     $plan.Children.Clear()
-    $names = if ($f) { @($f.Plan) } else { @() }
+    $names = @(if ($f) { $f.Plan })
     $plan.Visibility = if ($names.Count -gt 1) { 'Visible' } else { 'Collapsed' }
     for ($i = 0; $i -lt $names.Count -and $names.Count -gt 1; $i++) {
         $n = $i + 1

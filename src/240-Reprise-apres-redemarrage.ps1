@@ -233,8 +233,8 @@ function Save-ResumeState([string[]]$Keys, [bool]$Check, [switch]$Running) {
     if ($script:OtherAccount) { $sid = Get-InteractiveUserSid; if ($sid) { $hive = "Registry::HKEY_USERS\$sid" } }
     try {
         $k = "$hive\$ResumeRunKey"
-        if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
-        Set-ItemProperty -Path $k -Name 'XPhare_Reprise' -Value (New-ResumeLauncher)
+        if (-not (Test-Path $k)) { New-Item -Path $k -Force -ErrorAction Stop | Out-Null }
+        Set-ItemProperty -Path $k -Name 'XPhare_Reprise' -Value (New-ResumeLauncher) -ErrorAction Stop
     }
     catch { $script:ResumeSaved = $false; Write-Log "  Relance automatique non programmée : $($_.Exception.Message)" 'WARN' }
     if (Test-ToolOnKey) { Write-Log '  Outil lancé depuis la clé : la laisser branchée pendant le redémarrage. Si elle change de lettre, la relance la retrouve ; sans clé, un message le dit à l''ouverture de session.' }

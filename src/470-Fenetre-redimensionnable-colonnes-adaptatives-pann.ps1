@@ -33,8 +33,8 @@ Update-ViewButton
 $BtnView.Add_Click({
     $script:Compact = -not $script:Compact
     try {
-        if (-not (Test-Path $ViewPrefKey)) { New-Item -Path $ViewPrefKey -Force | Out-Null }
-        Set-ItemProperty $ViewPrefKey VueCompacte ([int]$script:Compact) -Type DWord
+        if (-not (Test-Path $ViewPrefKey)) { New-Item -Path $ViewPrefKey -Force -ErrorAction Stop | Out-Null }
+        Set-ItemProperty $ViewPrefKey VueCompacte ([int]$script:Compact) -Type DWord -ErrorAction Stop
     } catch {}
     Update-ViewButton
     $script:CardColumns = 0

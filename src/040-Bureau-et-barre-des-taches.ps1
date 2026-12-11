@@ -1,8 +1,8 @@
 ﻿#region Bureau et barre des tâches
 # Valeur DWORD du compte actuel, puis prévient l'Explorateur pour un effet immédiat.
 function Set-UserDword([string]$Key, [string]$Name, [int]$Value) {
-    if (-not (Test-Path $Key)) { New-Item -Path $Key -Force | Out-Null }   # uniquement si absente : -Force écraserait la clé
-    Set-ItemProperty -Path $Key -Name $Name -Value $Value -Type DWord
+    if (-not (Test-Path $Key)) { New-Item -Path $Key -Force -ErrorAction Stop | Out-Null }   # uniquement si absente : -Force écraserait la clé
+    Set-ItemProperty -Path $Key -Name $Name -Value $Value -Type DWord -ErrorAction Stop
     Update-Shell
 }
 
@@ -32,7 +32,7 @@ function Save-PinnedLink($File) {
     $dir = Join-Path $env:LOCALAPPDATA 'XPhare\Epingles'
     New-Item -ItemType Directory -Path $dir -Force -ErrorAction SilentlyContinue | Out-Null
     $dst = Join-Path $dir $File.Name
-    Copy-Item -LiteralPath $File.FullName -Destination $dst -Force
+    Copy-Item -LiteralPath $File.FullName -Destination $dst -Force -ErrorAction Stop
     $dst
 }
 

@@ -403,7 +403,7 @@ function Get-DiagTimeline {
 function Get-DiagKey([switch]$Quick) {
     $rows = New-Object System.Collections.ArrayList
     $add = { param($Label, $State, $Detail, $Fix, $Id) [void]$rows.Add((New-DiagRow $Label $State $Detail $Fix $Id)) }
-    $dirs = @(@(if (Test-ToolOnKey) { "$RootPath".TrimEnd('\') }) + @(Get-KeyToolDirs)) | Select-Object -Unique
+    $dirs = @(@(if (Test-ToolOnKey) { "$RootPath".TrimEnd('\') }) + @(Get-KeyToolDirs) | Select-Object -Unique)
     if (-not $dirs.Count) { & $add 'Clé de l''outil' 'ok' 'Aucune clé de l''outil branchée (outil lancé depuis le disque du poste)'; return , $rows }
     foreach ($d in $dirs) {
         if ($d -notmatch '^([A-Za-z]):') { continue }

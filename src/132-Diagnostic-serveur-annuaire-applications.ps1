@@ -193,7 +193,7 @@ function Add-ServerSqlRows($add) {
         }
         try { $dbs = @(Read-SqlDatabases $i.Server) }
         # La nuit, le compte système n'est en général pas administrateur SQL : pas d'alerte chaque nuit pour cela.
-        catch { if ($ServerWatchRun) { & $add $label 'ok' 'Bases non lues par le compte système la nuit (droits SQL) : contrôlées par l''analyse lancée en journée' ; continue }
+        catch { if ($ServerWatchRun) { & $add $label 'ok' 'Bases non lues par le compte système la nuit (droits SQL) : contrôlées par l''analyse lancée en journée' ; continue }  # controle-ok : définie seulement par la surveillance de nuit
                 & $add $label 'warn' "Bases non lues : $($_.Exception.Message)" '' '' 'relancer l''analyse avec un compte administrateur de l''instance (sysadmin), ou contrôler les sauvegardes dans SQL Server Management Studio'; continue }
         $issues = @(Get-SqlDatabaseIssues $dbs (Get-Date))
         $state = @($issues | Where-Object Kind -eq 'state'); $backup = @($issues | Where-Object Kind -eq 'backup'); $log = @($issues | Where-Object Kind -eq 'log')

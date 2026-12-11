@@ -283,7 +283,7 @@ function Import-BasketList {
     if ($null -eq $r) { return }
     $f = @($r.Keys | Where-Object { $r[$_] })[0]
     if (-not $f) { return }
-    try { $keys = Read-BasketListFile $f } catch { Show-Toast "Liste illisible : $($_.Exception.Message)" 'err'; return }
+    try { $keys = @(Read-BasketListFile $f) } catch { Show-Toast "Liste illisible : $($_.Exception.Message)" 'err'; return }
     $found = @(foreach ($k in $keys) { $script:Items | Where-Object { (Get-ItemKey $_) -eq $k } | Select-Object -First 1 })
     foreach ($it in $found) { $it.Selected = $true }
     Update-Basket

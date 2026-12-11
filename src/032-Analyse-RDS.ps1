@@ -230,7 +230,7 @@ function Get-RdsCollections {
             $cli = & $part 'Client'
             $upd = & $part 'UserProfileDisk'
             if (-not $cfg) { $err = $script:RdsCfgError }
-            $redir = if ($cli) { @("$($cli.ClientDeviceRedirectionOptions)" -split ',\s*' | Where-Object { $_ -and $_ -ne 'None' }) + @($(if ($cli.ClientPrinterRedirected) { 'Imprimantes' })) } else { @() }
+            $redir = @(if ($cli) { @("$($cli.ClientDeviceRedirectionOptions)" -split ',\s*' | Where-Object { $_ -and $_ -ne 'None' }) + @($(if ($cli.ClientPrinterRedirected) { 'Imprimantes' })) } else { @() })
             [pscustomobject]@{
                 Error  = $err
                 Redirections = $(if ($cli) { if ($redir.Count) { $redir -join ', ' } else { 'aucune' } })
@@ -555,7 +555,7 @@ function Invoke-RdsAnalysis($Data, [string]$User, [int]$Days, $Collections, $Ad,
     $cuts = @($anom | Where-Object { $_.Category -in 'Reseau', 'Client' })
     $patterns = New-Object System.Collections.ArrayList
     if ($cuts.Count) {
-        $tc = Find-TimeCluster @($cuts | ForEach-Object End) 15
+        $tc = Find-TimeCluster @($cuts | ForEach-Object End) 15  # controle-ok : objet avec sa propre valeur Count
         if ($tc -and $tc.Days -ge 3 -and $tc.Count -ge [math]::Max(3, [math]::Ceiling($cuts.Count / 2))) {
             $tasks = @(foreach ($srv in $Data) { foreach ($t in $srv.Tasks) { $d = [math]::Abs($t.Minute - $tc.Minute); if ([math]::Min($d, 1440 - $d) -le 20) { "$($t.Name) ($('{0:00}:{1:00}' -f [math]::Floor($t.Minute / 60), ($t.Minute % 60)) sur $($srv.Name))" } } })
             [void]$patterns.Add([pscustomobject]@{ Kind = 'Heure'; Text = "toujours vers $($tc.Text) ($($tc.Count) coupures sur $($tc.Days) jours différents)"; Tasks = $tasks })
@@ -853,7 +853,7 @@ $ReportCss
             $after = @()
             if ($null -ne $r.Reco) { $after += "reconnectée après $(Format-Duration ($r.Reco / 60))" }
             if ($r.LogoffAfter -is [double]) { $after += "fermée par le serveur $(Format-Duration $r.LogoffAfter) plus tard" } elseif ($r.LogoffAfter) { $after += "perdue ($($r.LogoffAfter))" }
-            $same = @(@($(if ($r.Simul -and @($r.Simul).Count) { "AUSSI COUPÉS : $(@($r.Simul) -join ', ')" })) + @($r.Core) + @($r.Gw) + @($r.Sys | ForEach-Object Text | Select-Object -First 3)) | Where-Object { $_ }
+            $same = @(@(@($(if ($r.Simul -and @($r.Simul).Count) { "AUSSI COUPÉS : $(@($r.Simul) -join ', ')" })) + @($r.Core) + @($r.Gw) + @($r.Sys | ForEach-Object Text | Select-Object -First 3)) | Where-Object { $_ })
             & $w ("<tr class=""$lvl""><td class=""nowrap"">$('{0:ddd dd/MM HH:mm:ss}' -f $r.End)</td><td>$(Enc $r.Server) · $(Enc $r.Session)</td><td>$(Enc $r.Address)</td>" +
                   "<td class=""nowrap"">$(if ($r.Start) { "$(Format-Duration ($r.End - $r.Start).TotalMinutes)<small>$('{0:dd/MM HH:mm}' -f $r.Start)</small>" } else { '<small>avant la période</small>' })</td>" +
                   "<td>$(Enc $Categories[$r.Category].Title)</td><td>$(Enc $r.ByText)</td><td>$(Enc ($after -join ' · '))</td><td>$(if ($same.Count) { '<small>' + (($same | ForEach-Object { Enc $_ }) -join '<br>') + '</small>' })</td></tr>")
@@ -1045,8 +1045,9 @@ function Invoke-RdpClientAnalysis($Ev, [int]$Days, $Snap, $Change) {
         $near = { param($list, $before, $after) @($list | Where-Object { ($_.Time - $r.End).TotalSeconds -ge - $before -and ($_.Time - $r.End).TotalSeconds -le $after }) }
         $r.Core = @(& $near @($rdp | Where-Object { $_.Id -in 1105, 1107, 226 }) 60 10 | ForEach-Object { $t = "$($_.Message)"; if ($t.Length -gt 200) { $t = $t.Substring(0, 200) + '…' }; "client $($_.Id) : $t" } | Select-Object -Unique)
         $r.Sys = @(& $near $sysErr 120 30 | ForEach-Object { [pscustomobject]@{ Key = "$($_.Provider)/$($_.Id)"; Text = "$($_.Provider) $($_.Id) : $(if ($_.Message.Length -gt 160) { $_.Message.Substring(0, 160) + '…' } else { $_.Message })" } })
-        $wk = & $near $wake 180 120; $sl = & $near $sleep 60 5
-        $wf = & $near $wifiOff 120 30; $nt = & $near $netOff 120 30
+        # @() : sous PowerShell 5.1, un résultat unique n'a pas de .Count (une seule sortie de veille passait inaperçue).
+        $wk = @(& $near $wake 180 120); $sl = @(& $near $sleep 60 5)
+        $wf = @(& $near $wifiOff 120 30); $nt = @(& $near $netOff 120 30)
         $ctx = @()
         if ($wk.Count -or $sl.Count) { $ctx += "PC sorti de veille à $('{0:HH:mm:ss}' -f $(if ($wk.Count) { $wk[0].Time } else { $sl[0].Time }))" }
         foreach ($x in $wf) { $ctx += "Wi-Fi « $($x.Data['SSID']) » déconnecté à $('{0:HH:mm:ss}' -f $x.Time)$(if ($x.Data['Reason']) { " ($($x.Data['Reason']))" })" }
@@ -1166,7 +1167,7 @@ $ReportCss
         & $w '<div class="tw"><table><tr><th>Fin</th><th>Serveur</th><th>Connectée depuis</th><th>Cause</th><th>Raison (client Windows)</th><th>Ensuite</th><th>Sur le PC au même moment</th></tr>'
         foreach ($r in ($recs | Where-Object Category -ne 'Etape' | Sort-Object End -Descending)) {
             $lvl = $ClientCategories[$r.Category].Level
-            $same = @(@($r.Context) + @($r.Core | Select-Object -First 2) + @($r.Sys | ForEach-Object Text | Select-Object -First 2)) | Where-Object { $_ }
+            $same = @(@(@($r.Context) + @($r.Core | Select-Object -First 2) + @($r.Sys | ForEach-Object Text | Select-Object -First 2)) | Where-Object { $_ })
             & $w ("<tr class=""$lvl""><td class=""nowrap"">$('{0:ddd dd/MM HH:mm:ss}' -f $r.End)</td><td>$(Enc $r.Server)</td>" +
                   "<td class=""nowrap"">$(if ($r.Start) { "$(Format-Duration ($r.End - $r.Start).TotalMinutes)<small>$('{0:dd/MM HH:mm}' -f $r.Start)</small>" } else { '<small>non connectée</small>' })</td>" +
                   "<td>$(Enc $ClientCategories[$r.Category].Title)</td><td>$(Enc $r.ByText)</td><td>$(if ($null -ne $r.Reco) { "reconnectée après $(Format-Duration ($r.Reco / 60))" })</td>" +

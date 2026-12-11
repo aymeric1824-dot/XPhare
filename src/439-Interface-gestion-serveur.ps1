@@ -126,7 +126,7 @@ function Update-ManageFilter {
     $q = if ($script:ManageFind) { $script:ManageFind.Text.Trim() } else { '' }
     foreach ($sec in @($script:ManageRows)) {
         $sec.Box.Children.Clear()
-        $match = Select-ManageRows $sec.Rows $q
+        $match = @(Select-ManageRows $sec.Rows $q)
         foreach ($r in @($match | Select-Object -First $ManageRowLimit)) { [void]$sec.Box.Children.Add((New-ManageRow $r.Row)) }
         if (-not $match.Count) { [void]$sec.Box.Children.Add((New-ServerText 'Aucune ligne ne correspond au filtre.' '#7A7A84' 12)) }
         elseif ($match.Count -gt $ManageRowLimit) { [void]$sec.Box.Children.Add((New-ServerText "… et $($match.Count - $ManageRowLimit) autre(s) : préciser le filtre pour les trouver." '#E3A008' 11.5)) }

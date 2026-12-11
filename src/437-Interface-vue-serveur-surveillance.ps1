@@ -171,7 +171,7 @@ function Read-ServerWatchResult {
     $stamp = $last.Date.ToString('s')
     $seen = "$((Get-ItemProperty $ScheduledReadKey -ErrorAction SilentlyContinue).SurveillanceLue)"
     if ($stamp -le $seen) { return }
-    try { if (-not (Test-Path $ScheduledReadKey)) { New-Item -Path $ScheduledReadKey -Force | Out-Null }; Set-ItemProperty $ScheduledReadKey SurveillanceLue $stamp } catch { }
+    try { if (-not (Test-Path $ScheduledReadKey)) { New-Item -Path $ScheduledReadKey -Force -ErrorAction Stop | Out-Null }; Set-ItemProperty $ScheduledReadKey SurveillanceLue $stamp -ErrorAction Stop } catch { }
     if (-not $last.Bad.Count) { Write-Log ('Surveillance de nuit du {0:dd/MM à HH:mm} : rien à signaler' -f $last.Date); return }
     Write-Log ('Surveillance de nuit du {0:dd/MM à HH:mm} : {1} erreur(s), {2} point(s) à vérifier · voir la vue Serveur' -f $last.Date, $last.Err, $last.Warn) $(if ($last.Err) { 'ERROR' } else { 'WARN' })
     foreach ($b in @($last.Bad | Sort-Object { if ($_.State -eq 'err') { 0 } else { 1 } } | Select-Object -First 15)) { Write-Log "  $($b.Theme) · $($b.Label) : $($b.Detail)" 'WARN' }

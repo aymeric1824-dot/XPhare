@@ -214,7 +214,7 @@ function Test-CatalogRule {
     try { $parsed = ConvertFrom-CheckSpec $spec }
     catch { [void](Show-XMessage "Règle non comprise : $($_.Exception.Message)" 'XPhare · Tester une règle' 'OK' 'Warning'); return }
     $check = @{ Id = 'essai'; Spec = $parsed; Label = 'Essai'; Level = 'err'; Fix = '' }
-    $row = @(Invoke-InBackground -Functions $DiagHelpers -Variables @{ Check = $check } -Script { Invoke-CatalogCheck $Check })[0]
+    $row = @(Invoke-InBackground -Functions $DiagHelpers -Variables @{ Check = $check } -Script { Invoke-CatalogCheck $Check })[0]  # controle-ok : Get-DiagCatalog copiée mais pas appelée
     $line = "Contrôle;$spec;Libellé à choisir;Erreur"
     try { [Windows.Clipboard]::SetText($line) } catch { }
     if (-not $row) { [void](Show-XMessage "Règle comprise : $(Format-CheckSpec $parsed).`n`nEssai impossible sur ce poste (le contrôle n'a rien renvoyé, voir le journal)." 'XPhare · Tester une règle' 'OK' 'Warning'); return }
@@ -348,7 +348,7 @@ function Read-ScheduledResults {
         if ($p[0] -gt $newest) { $newest = $p[0] }
     }
     if ($newest -ne $seen) {
-        try { if (-not (Test-Path $ScheduledReadKey)) { New-Item -Path $ScheduledReadKey -Force | Out-Null }; Set-ItemProperty $ScheduledReadKey PlanifieLu $newest } catch { }
+        try { if (-not (Test-Path $ScheduledReadKey)) { New-Item -Path $ScheduledReadKey -Force -ErrorAction Stop | Out-Null }; Set-ItemProperty $ScheduledReadKey PlanifieLu $newest -ErrorAction Stop } catch { }
     }
 }
 

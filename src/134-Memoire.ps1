@@ -81,8 +81,8 @@ function Get-ClientUserHive {
     'HKCU:'
 }
 function Set-UserValue([string]$Key, [string]$Name, $Value, [string]$Kind) {
-    if (-not (Test-Path -LiteralPath $Key)) { New-Item -Path $Key -Force | Out-Null }
-    Set-ItemProperty -LiteralPath $Key -Name $Name -Value $(if ($Kind -eq 'DWord') { [int]$Value } else { "$Value" }) -Type $Kind
+    if (-not (Test-Path -LiteralPath $Key)) { New-Item -Path $Key -Force -ErrorAction Stop | Out-Null }
+    Set-ItemProperty -LiteralPath $Key -Name $Name -Value $(if ($Kind -eq 'DWord') { [int]$Value } else { "$Value" }) -Type $Kind -ErrorAction Stop
 }
 
 # Un seul bouton : applique les réglages (valeurs d'avant relevées) ou, s'ils sont déjà appliqués, remet celles d'avant.

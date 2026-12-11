@@ -226,7 +226,7 @@ function Export-PosteInventory {
     $base = Join-Path $LogDir ('Inventaire_{0}_{1:yyyyMMdd_HHmm}' -f $env:COMPUTERNAME, (Get-Date))
     try {
         [IO.File]::WriteAllText("$base.html", (ConvertTo-BrandHtml (ConvertTo-InventoryHtml $inv)), (New-Object Text.UTF8Encoding $true))
-        @($inv.Apps) | Export-Csv -LiteralPath "$base.csv" -Delimiter ';' -NoTypeInformation -Encoding UTF8
+        @($inv.Apps) | Export-Csv -LiteralPath "$base.csv" -Delimiter ';' -NoTypeInformation -Encoding UTF8 -ErrorAction Stop
         foreach ($f in "$base.html", "$base.csv") {
             $shared = Get-SharedFile (Split-Path -Leaf $f) 'Inventaires'
             if ($shared) { try { Copy-Item -LiteralPath $f -Destination $shared -Force -ErrorAction Stop } catch { Write-Log "Inventaire non copié dans le dossier commun : $($_.Exception.Message)" 'WARN' } }

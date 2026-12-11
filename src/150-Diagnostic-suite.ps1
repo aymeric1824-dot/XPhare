@@ -13,7 +13,7 @@ function Save-DiagHistory([string]$Key, $Rows) {
         if ($new) { Grant-SessionAccess $DiagHistoryFile }
         # Au-delà de 2 Mo (des années de visites), seules les 8 000 dernières lignes sont gardées.
         if ((Get-Item -LiteralPath $DiagHistoryFile).Length -gt 2MB) {
-            $keep = @(Get-Content -LiteralPath $DiagHistoryFile -Encoding UTF8)
+            $keep = @(Get-Content -LiteralPath $DiagHistoryFile -Encoding UTF8 -ErrorAction Stop)
             Write-StateFile $DiagHistoryFile (((@($keep[0]) + @($keep | Select-Object -Last 8000)) -join "`r`n") + "`r`n") -Bom
         }
     }
@@ -33,7 +33,7 @@ function Get-DiagVisit([string]$Key) {
 
 function Set-PrivacyAllow([string]$Cap) {
     $k = "SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$Cap"
-    foreach ($p in "HKCU:\$k", "HKCU:\$k\NonPackaged") { if (Test-Path $p) { Set-ItemProperty $p Value 'Allow' } }
+    foreach ($p in "HKCU:\$k", "HKCU:\$k\NonPackaged") { if (Test-Path $p) { Set-ItemProperty $p Value 'Allow' -ErrorAction Stop } }
     if ((Get-ItemProperty "HKLM:\$k" -ErrorAction SilentlyContinue).Value -eq 'Deny') {
         if ((Invoke-Elevated "Set-ItemProperty 'HKLM:\$k' Value 'Allow'") -ne 0) { throw "accès refusé pour tout le poste, non modifié$(if ($script:ElevatedError) { " : $($script:ElevatedError)" })" }
     }

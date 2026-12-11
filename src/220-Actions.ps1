@@ -12,7 +12,7 @@ function Install-Shortcut([string]$Path) {
     $where = if ($IsAdmin) { 'le bureau commun' } else { "le bureau de $env:USERNAME" }
     if ($script:OtherAccount -and -not $IsAdmin) { Write-Log "  Attention : bureau du compte $env:USERNAME" 'WARN' }
     if ($file.Extension -eq '.lnk') {
-        Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $Desktop $leaf) -Force
+        Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $Desktop $leaf) -Force -ErrorAction Stop
         return "Raccourci « $base » copié sur $where"
     }
     $content = Get-Content -LiteralPath $file.FullName
@@ -30,12 +30,12 @@ function Install-Shortcut([string]$Path) {
         if ($orig) { $ico = Get-Item -LiteralPath $orig }
     }
     if ($ico) {
-        New-Item -ItemType Directory -Path $IconStore -Force | Out-Null
+        New-Item -ItemType Directory -Path $IconStore -Force -ErrorAction Stop | Out-Null
         $icoDest = Join-Path $IconStore ($base + '.ico')
-        Copy-Item -LiteralPath $ico.FullName -Destination $icoDest -Force
+        Copy-Item -LiteralPath $ico.FullName -Destination $icoDest -Force -ErrorAction Stop
         $lines += "IconFile=$icoDest", 'IconIndex=0'
     }
-    Set-Content -LiteralPath (Join-Path $Desktop $leaf) -Value $lines -Encoding Default
+    Set-Content -LiteralPath (Join-Path $Desktop $leaf) -Value $lines -Encoding Default -ErrorAction Stop
     if (Test-Path "$env:SystemRoot\System32\ie4uinit.exe") { Start-Process ie4uinit.exe -ArgumentList '-show' -WindowStyle Hidden }
     "Raccourci « $base » créé sur $where"
 }
@@ -139,13 +139,13 @@ function Install-ChromeBookmarks([string]$HtmlPath) {
 
 # Fusionne les favoris dans un profil Chrome, sans doublon ; sauvegarde l'ancien fichier. Renvoie le nombre ajouté.
 function Import-BookmarksToProfile([string]$ProfileDir, $Items) {
-    New-Item -ItemType Directory -Path $ProfileDir -Force | Out-Null
+    New-Item -ItemType Directory -Path $ProfileDir -Force -ErrorAction Stop | Out-Null
     $file = Join-Path $ProfileDir 'Bookmarks'
     $now = Get-ChromeTime 0
     $stats = @{ MaxId = 3; Urls = New-Object 'System.Collections.Generic.HashSet[string]'; Folders = New-Object 'System.Collections.Generic.HashSet[string]' }
 
     if (Test-Path -LiteralPath $file) {
-        Copy-Item -LiteralPath $file -Destination "$file.bak_$(Get-Date -Format yyyyMMdd_HHmmss)" -Force
+        Copy-Item -LiteralPath $file -Destination "$file.bak_$(Get-Date -Format yyyyMMdd_HHmmss)" -Force -ErrorAction Stop
         $data = [IO.File]::ReadAllText($file) | ConvertFrom-Json
         foreach ($r in $data.roots.PSObject.Properties) { if ($r.Value.type) { Get-BookmarkStats $r.Value $stats } }
         $script:BookmarkId = $stats.MaxId

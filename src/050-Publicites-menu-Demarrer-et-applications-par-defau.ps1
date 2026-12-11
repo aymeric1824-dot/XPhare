@@ -140,22 +140,22 @@ function Set-StartMenu($Prep) {
     if ($r.SaveModel) {
         $src = Join-Path $StartHostDir 'start2.bin'
         if (-not (Test-Path -LiteralPath $src)) { throw "Épingles du menu Démarrer introuvables pour ce compte ($src)" }
-        New-Item -ItemType Directory -Path $StartModelDir -Force | Out-Null
-        Copy-Item -LiteralPath $src -Destination (Join-Path $StartModelDir 'start2.bin') -Force
+        New-Item -ItemType Directory -Path $StartModelDir -Force -ErrorAction Stop | Out-Null
+        Copy-Item -LiteralPath $src -Destination (Join-Path $StartModelDir 'start2.bin') -Force -ErrorAction Stop
         $done += "modèle enregistré dans $StartModelDir"
     }
     elseif ($r.ApplyModel -and $Prep.Model) {
         # Copie locale : un processus élevé ne voit pas les lecteurs réseau du compte.
         $model = Join-Path $WorkDir 'start2.bin'
-        Copy-Item -LiteralPath $Prep.Model -Destination $model -Force
+        Copy-Item -LiteralPath $Prep.Model -Destination $model -Force -ErrorAction Stop
         $dst = Join-Path $StartHostDir 'start2.bin'
         $bak = "$dst.xphare.bak"
-        if ((Test-Path -LiteralPath $dst) -and -not (Test-Path -LiteralPath $bak)) { Copy-Item -LiteralPath $dst -Destination $bak }
+        if ((Test-Path -LiteralPath $dst) -and -not (Test-Path -LiteralPath $bak)) { Copy-Item -LiteralPath $dst -Destination $bak -ErrorAction Stop }
         # Le menu Démarrer relit le fichier en redémarrant (il se relance seul).
         Get-SessionProcess StartMenuExperienceHost | Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Milliseconds 400
-        New-Item -ItemType Directory -Path $StartHostDir -Force | Out-Null
-        Copy-Item -LiteralPath $model -Destination $dst -Force
+        New-Item -ItemType Directory -Path $StartHostDir -Force -ErrorAction Stop | Out-Null
+        Copy-Item -LiteralPath $model -Destination $dst -Force -ErrorAction Stop
         $done += 'modèle d''épingles appliqué'
     }
     if ($r.NewUsers) {

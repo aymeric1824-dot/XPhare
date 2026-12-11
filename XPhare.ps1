@@ -46,7 +46,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 #region Version publiée
 # Numéro de la version publiée sur GitHub (aaaa.mm.jj, puis .2, .3… pour une deuxième version le même jour).
 # Changé seulement par Publier.ps1, jamais à la main : il est comparé à celui du manifeste en ligne.
-$ReleaseVersion = '2026.12.11.4'
+$ReleaseVersion = '2026.12.11.5'
 # Manifeste de la dernière version publiée (numéro, fichier, empreinte SHA-256), écrit par Publier.ps1.
 # Le catalogue peut en donner un autre (Réglage;MiseAJour;https://…) ou couper la vérification (Réglage;MiseAJour;Non).
 $UpdateManifestUrl = 'https://raw.githubusercontent.com/aymeric1824-dot/XPhare/main/version.json'
@@ -1459,7 +1459,7 @@ function Start-AndWait {
         $rootId = $p.Id
         $busy = {
             foreach ($c in Get-ChildPids (@($rootId) + @($tracked))) { [void]$tracked.Add($c) }
-            $alive = Get-AlivePids @($tracked)
+            $alive = @(Get-AlivePids @($tracked))
             if ($alive.Count) { Test-Stall $stall $alive $stallName; & $flagStall }
             if ($alive.Count -and (Test-StopRequested)) { Stop-ProcessTree $alive; return $false }
             $alive.Count -gt 0
@@ -1668,7 +1668,7 @@ function Save-FollowDetail([string]$followFile) {
         $keep = Join-Path $LogDir ('Detail_{0}_{1:HHmmss}.txt' -f $name.Substring(0, [Math]::Min(40, $name.Length)), (Get-Date))
         try {
             $lines = @(Get-Content -LiteralPath $followFile -Encoding UTF8 -ErrorAction Stop | ForEach-Object { if ($_ -match '^[LS]\|(.*)$') { $Matches[1] -replace '^(\d+)\|(\d+)\|', '$1/$2  ' } })
-            if ($lines.Count) { Set-Content -LiteralPath $keep -Value $lines -Encoding UTF8; $script:ElevatedDetail = $keep }
+            if ($lines.Count) { Set-Content -LiteralPath $keep -Value $lines -Encoding UTF8 -ErrorAction Stop; $script:ElevatedDetail = $keep }
         } catch {}
         Remove-Item -LiteralPath $followFile -Force -ErrorAction SilentlyContinue
     }
@@ -1980,7 +1980,7 @@ function Get-RdsCollections {
             $cli = & $part 'Client'
             $upd = & $part 'UserProfileDisk'
             if (-not $cfg) { $err = $script:RdsCfgError }
-            $redir = if ($cli) { @("$($cli.ClientDeviceRedirectionOptions)" -split ',\s*' | Where-Object { $_ -and $_ -ne 'None' }) + @($(if ($cli.ClientPrinterRedirected) { 'Imprimantes' })) } else { @() }
+            $redir = @(if ($cli) { @("$($cli.ClientDeviceRedirectionOptions)" -split ',\s*' | Where-Object { $_ -and $_ -ne 'None' }) + @($(if ($cli.ClientPrinterRedirected) { 'Imprimantes' })) } else { @() })
             [pscustomobject]@{
                 Error  = $err
                 Redirections = $(if ($cli) { if ($redir.Count) { $redir -join ', ' } else { 'aucune' } })
@@ -2305,7 +2305,7 @@ function Invoke-RdsAnalysis($Data, [string]$User, [int]$Days, $Collections, $Ad,
     $cuts = @($anom | Where-Object { $_.Category -in 'Reseau', 'Client' })
     $patterns = New-Object System.Collections.ArrayList
     if ($cuts.Count) {
-        $tc = Find-TimeCluster @($cuts | ForEach-Object End) 15
+        $tc = Find-TimeCluster @($cuts | ForEach-Object End) 15  # controle-ok : objet avec sa propre valeur Count
         if ($tc -and $tc.Days -ge 3 -and $tc.Count -ge [math]::Max(3, [math]::Ceiling($cuts.Count / 2))) {
             $tasks = @(foreach ($srv in $Data) { foreach ($t in $srv.Tasks) { $d = [math]::Abs($t.Minute - $tc.Minute); if ([math]::Min($d, 1440 - $d) -le 20) { "$($t.Name) ($('{0:00}:{1:00}' -f [math]::Floor($t.Minute / 60), ($t.Minute % 60)) sur $($srv.Name))" } } })
             [void]$patterns.Add([pscustomobject]@{ Kind = 'Heure'; Text = "toujours vers $($tc.Text) ($($tc.Count) coupures sur $($tc.Days) jours différents)"; Tasks = $tasks })
@@ -2603,7 +2603,7 @@ $ReportCss
             $after = @()
             if ($null -ne $r.Reco) { $after += "reconnectée après $(Format-Duration ($r.Reco / 60))" }
             if ($r.LogoffAfter -is [double]) { $after += "fermée par le serveur $(Format-Duration $r.LogoffAfter) plus tard" } elseif ($r.LogoffAfter) { $after += "perdue ($($r.LogoffAfter))" }
-            $same = @(@($(if ($r.Simul -and @($r.Simul).Count) { "AUSSI COUPÉS : $(@($r.Simul) -join ', ')" })) + @($r.Core) + @($r.Gw) + @($r.Sys | ForEach-Object Text | Select-Object -First 3)) | Where-Object { $_ }
+            $same = @(@(@($(if ($r.Simul -and @($r.Simul).Count) { "AUSSI COUPÉS : $(@($r.Simul) -join ', ')" })) + @($r.Core) + @($r.Gw) + @($r.Sys | ForEach-Object Text | Select-Object -First 3)) | Where-Object { $_ })
             & $w ("<tr class=""$lvl""><td class=""nowrap"">$('{0:ddd dd/MM HH:mm:ss}' -f $r.End)</td><td>$(Enc $r.Server) · $(Enc $r.Session)</td><td>$(Enc $r.Address)</td>" +
                   "<td class=""nowrap"">$(if ($r.Start) { "$(Format-Duration ($r.End - $r.Start).TotalMinutes)<small>$('{0:dd/MM HH:mm}' -f $r.Start)</small>" } else { '<small>avant la période</small>' })</td>" +
                   "<td>$(Enc $Categories[$r.Category].Title)</td><td>$(Enc $r.ByText)</td><td>$(Enc ($after -join ' · '))</td><td>$(if ($same.Count) { '<small>' + (($same | ForEach-Object { Enc $_ }) -join '<br>') + '</small>' })</td></tr>")
@@ -2795,8 +2795,9 @@ function Invoke-RdpClientAnalysis($Ev, [int]$Days, $Snap, $Change) {
         $near = { param($list, $before, $after) @($list | Where-Object { ($_.Time - $r.End).TotalSeconds -ge - $before -and ($_.Time - $r.End).TotalSeconds -le $after }) }
         $r.Core = @(& $near @($rdp | Where-Object { $_.Id -in 1105, 1107, 226 }) 60 10 | ForEach-Object { $t = "$($_.Message)"; if ($t.Length -gt 200) { $t = $t.Substring(0, 200) + '…' }; "client $($_.Id) : $t" } | Select-Object -Unique)
         $r.Sys = @(& $near $sysErr 120 30 | ForEach-Object { [pscustomobject]@{ Key = "$($_.Provider)/$($_.Id)"; Text = "$($_.Provider) $($_.Id) : $(if ($_.Message.Length -gt 160) { $_.Message.Substring(0, 160) + '…' } else { $_.Message })" } })
-        $wk = & $near $wake 180 120; $sl = & $near $sleep 60 5
-        $wf = & $near $wifiOff 120 30; $nt = & $near $netOff 120 30
+        # @() : sous PowerShell 5.1, un résultat unique n'a pas de .Count (une seule sortie de veille passait inaperçue).
+        $wk = @(& $near $wake 180 120); $sl = @(& $near $sleep 60 5)
+        $wf = @(& $near $wifiOff 120 30); $nt = @(& $near $netOff 120 30)
         $ctx = @()
         if ($wk.Count -or $sl.Count) { $ctx += "PC sorti de veille à $('{0:HH:mm:ss}' -f $(if ($wk.Count) { $wk[0].Time } else { $sl[0].Time }))" }
         foreach ($x in $wf) { $ctx += "Wi-Fi « $($x.Data['SSID']) » déconnecté à $('{0:HH:mm:ss}' -f $x.Time)$(if ($x.Data['Reason']) { " ($($x.Data['Reason']))" })" }
@@ -2916,7 +2917,7 @@ $ReportCss
         & $w '<div class="tw"><table><tr><th>Fin</th><th>Serveur</th><th>Connectée depuis</th><th>Cause</th><th>Raison (client Windows)</th><th>Ensuite</th><th>Sur le PC au même moment</th></tr>'
         foreach ($r in ($recs | Where-Object Category -ne 'Etape' | Sort-Object End -Descending)) {
             $lvl = $ClientCategories[$r.Category].Level
-            $same = @(@($r.Context) + @($r.Core | Select-Object -First 2) + @($r.Sys | ForEach-Object Text | Select-Object -First 2)) | Where-Object { $_ }
+            $same = @(@(@($r.Context) + @($r.Core | Select-Object -First 2) + @($r.Sys | ForEach-Object Text | Select-Object -First 2)) | Where-Object { $_ })
             & $w ("<tr class=""$lvl""><td class=""nowrap"">$('{0:ddd dd/MM HH:mm:ss}' -f $r.End)</td><td>$(Enc $r.Server)</td>" +
                   "<td class=""nowrap"">$(if ($r.Start) { "$(Format-Duration ($r.End - $r.Start).TotalMinutes)<small>$('{0:dd/MM HH:mm}' -f $r.Start)</small>" } else { '<small>non connectée</small>' })</td>" +
                   "<td>$(Enc $ClientCategories[$r.Category].Title)</td><td>$(Enc $r.ByText)</td><td>$(if ($null -ne $r.Reco) { "reconnectée après $(Format-Duration ($r.Reco / 60))" })</td>" +
@@ -3306,8 +3307,8 @@ function New-AgentProcessHandle([int]$Id) {
 #region Bureau et barre des tâches
 # Valeur DWORD du compte actuel, puis prévient l'Explorateur pour un effet immédiat.
 function Set-UserDword([string]$Key, [string]$Name, [int]$Value) {
-    if (-not (Test-Path $Key)) { New-Item -Path $Key -Force | Out-Null }   # uniquement si absente : -Force écraserait la clé
-    Set-ItemProperty -Path $Key -Name $Name -Value $Value -Type DWord
+    if (-not (Test-Path $Key)) { New-Item -Path $Key -Force -ErrorAction Stop | Out-Null }   # uniquement si absente : -Force écraserait la clé
+    Set-ItemProperty -Path $Key -Name $Name -Value $Value -Type DWord -ErrorAction Stop
     Update-Shell
 }
 
@@ -3337,7 +3338,7 @@ function Save-PinnedLink($File) {
     $dir = Join-Path $env:LOCALAPPDATA 'XPhare\Epingles'
     New-Item -ItemType Directory -Path $dir -Force -ErrorAction SilentlyContinue | Out-Null
     $dst = Join-Path $dir $File.Name
-    Copy-Item -LiteralPath $File.FullName -Destination $dst -Force
+    Copy-Item -LiteralPath $File.FullName -Destination $dst -Force -ErrorAction Stop
     $dst
 }
 
@@ -3634,22 +3635,22 @@ function Set-StartMenu($Prep) {
     if ($r.SaveModel) {
         $src = Join-Path $StartHostDir 'start2.bin'
         if (-not (Test-Path -LiteralPath $src)) { throw "Épingles du menu Démarrer introuvables pour ce compte ($src)" }
-        New-Item -ItemType Directory -Path $StartModelDir -Force | Out-Null
-        Copy-Item -LiteralPath $src -Destination (Join-Path $StartModelDir 'start2.bin') -Force
+        New-Item -ItemType Directory -Path $StartModelDir -Force -ErrorAction Stop | Out-Null
+        Copy-Item -LiteralPath $src -Destination (Join-Path $StartModelDir 'start2.bin') -Force -ErrorAction Stop
         $done += "modèle enregistré dans $StartModelDir"
     }
     elseif ($r.ApplyModel -and $Prep.Model) {
         # Copie locale : un processus élevé ne voit pas les lecteurs réseau du compte.
         $model = Join-Path $WorkDir 'start2.bin'
-        Copy-Item -LiteralPath $Prep.Model -Destination $model -Force
+        Copy-Item -LiteralPath $Prep.Model -Destination $model -Force -ErrorAction Stop
         $dst = Join-Path $StartHostDir 'start2.bin'
         $bak = "$dst.xphare.bak"
-        if ((Test-Path -LiteralPath $dst) -and -not (Test-Path -LiteralPath $bak)) { Copy-Item -LiteralPath $dst -Destination $bak }
+        if ((Test-Path -LiteralPath $dst) -and -not (Test-Path -LiteralPath $bak)) { Copy-Item -LiteralPath $dst -Destination $bak -ErrorAction Stop }
         # Le menu Démarrer relit le fichier en redémarrant (il se relance seul).
         Get-SessionProcess StartMenuExperienceHost | Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Milliseconds 400
-        New-Item -ItemType Directory -Path $StartHostDir -Force | Out-Null
-        Copy-Item -LiteralPath $model -Destination $dst -Force
+        New-Item -ItemType Directory -Path $StartHostDir -Force -ErrorAction Stop | Out-Null
+        Copy-Item -LiteralPath $model -Destination $dst -Force -ErrorAction Stop
         $done += 'modèle d''épingles appliqué'
     }
     if ($r.NewUsers) {
@@ -6928,7 +6929,7 @@ function Get-PrivacyChoice {
 
 # Applique les réglages avec un relevé d'annulation (même mécanisme que les corrections du diagnostic).
 function Set-PrivacyTweaks($Prep) {
-    $keys = if ($Prep -and $Prep.Keys) { @($Prep.Keys) } else { Get-PrivacyDefaultKeys }
+    $keys = @(if ($Prep -and $Prep.Keys) { $Prep.Keys } else { Get-PrivacyDefaultKeys })
     if (-not $keys.Count) { return 'Aucun réglage choisi' }
     $res = Get-ResultFile 'Protection'
     $body = (New-ProtectionScript 'Privacy' $DiagFixes.Privacy.Label 'Security' (Get-FixProtection 'Privacy') $res) + "`r`n" + (New-PrivacyScript $keys)
@@ -7960,7 +7961,7 @@ function Get-DiagTimeline {
 function Get-DiagKey([switch]$Quick) {
     $rows = New-Object System.Collections.ArrayList
     $add = { param($Label, $State, $Detail, $Fix, $Id) [void]$rows.Add((New-DiagRow $Label $State $Detail $Fix $Id)) }
-    $dirs = @(@(if (Test-ToolOnKey) { "$RootPath".TrimEnd('\') }) + @(Get-KeyToolDirs)) | Select-Object -Unique
+    $dirs = @(@(if (Test-ToolOnKey) { "$RootPath".TrimEnd('\') }) + @(Get-KeyToolDirs) | Select-Object -Unique)
     if (-not $dirs.Count) { & $add 'Clé de l''outil' 'ok' 'Aucune clé de l''outil branchée (outil lancé depuis le disque du poste)'; return , $rows }
     foreach ($d in $dirs) {
         if ($d -notmatch '^([A-Za-z]):') { continue }
@@ -8926,7 +8927,7 @@ function Add-ServerSqlRows($add) {
         }
         try { $dbs = @(Read-SqlDatabases $i.Server) }
         # La nuit, le compte système n'est en général pas administrateur SQL : pas d'alerte chaque nuit pour cela.
-        catch { if ($ServerWatchRun) { & $add $label 'ok' 'Bases non lues par le compte système la nuit (droits SQL) : contrôlées par l''analyse lancée en journée' ; continue }
+        catch { if ($ServerWatchRun) { & $add $label 'ok' 'Bases non lues par le compte système la nuit (droits SQL) : contrôlées par l''analyse lancée en journée' ; continue }  # controle-ok : définie seulement par la surveillance de nuit
                 & $add $label 'warn' "Bases non lues : $($_.Exception.Message)" '' '' 'relancer l''analyse avec un compte administrateur de l''instance (sysadmin), ou contrôler les sauvegardes dans SQL Server Management Studio'; continue }
         $issues = @(Get-SqlDatabaseIssues $dbs (Get-Date))
         $state = @($issues | Where-Object Kind -eq 'state'); $backup = @($issues | Where-Object Kind -eq 'backup'); $log = @($issues | Where-Object Kind -eq 'log')
@@ -10172,8 +10173,8 @@ function Get-DiagOffice {
     elseif ($why) { & $add 'Caméra' 'err' "Accès bloqué $why · $(($cams | ForEach-Object FriendlyName) -join ', ')" $(if ($why -notlike '*stratégie*') { 'CamAllow' }) }
     else { & $add 'Caméra' 'ok' (($cams | ForEach-Object FriendlyName) -join ', ') }
 
-    $mics = & $endpoints 'Capture'
-    $outs = & $endpoints 'Render'
+    $mics = @(& $endpoints 'Capture')
+    $outs = @(& $endpoints 'Render')
     $why = & $blocked 'microphone' 'LetAppsAccessMicrophone'
     $audio = Get-Service Audiosrv -ErrorAction SilentlyContinue
     if ("$($audio.Status)" -ne 'Running') { & $add 'Son et micro' 'err' 'Service audio de Windows arrêté : plus aucun son ni micro' 'Audiosrv' }
@@ -11091,8 +11092,8 @@ function Get-ClientUserHive {
     'HKCU:'
 }
 function Set-UserValue([string]$Key, [string]$Name, $Value, [string]$Kind) {
-    if (-not (Test-Path -LiteralPath $Key)) { New-Item -Path $Key -Force | Out-Null }
-    Set-ItemProperty -LiteralPath $Key -Name $Name -Value $(if ($Kind -eq 'DWord') { [int]$Value } else { "$Value" }) -Type $Kind
+    if (-not (Test-Path -LiteralPath $Key)) { New-Item -Path $Key -Force -ErrorAction Stop | Out-Null }
+    Set-ItemProperty -LiteralPath $Key -Name $Name -Value $(if ($Kind -eq 'DWord') { [int]$Value } else { "$Value" }) -Type $Kind -ErrorAction Stop
 }
 
 # Un seul bouton : applique les réglages (valeurs d'avant relevées) ou, s'ils sont déjà appliqués, remet celles d'avant.
@@ -12316,7 +12317,7 @@ function Save-DiagHistory([string]$Key, $Rows) {
         if ($new) { Grant-SessionAccess $DiagHistoryFile }
         # Au-delà de 2 Mo (des années de visites), seules les 8 000 dernières lignes sont gardées.
         if ((Get-Item -LiteralPath $DiagHistoryFile).Length -gt 2MB) {
-            $keep = @(Get-Content -LiteralPath $DiagHistoryFile -Encoding UTF8)
+            $keep = @(Get-Content -LiteralPath $DiagHistoryFile -Encoding UTF8 -ErrorAction Stop)
             Write-StateFile $DiagHistoryFile (((@($keep[0]) + @($keep | Select-Object -Last 8000)) -join "`r`n") + "`r`n") -Bom
         }
     }
@@ -12336,7 +12337,7 @@ function Get-DiagVisit([string]$Key) {
 
 function Set-PrivacyAllow([string]$Cap) {
     $k = "SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$Cap"
-    foreach ($p in "HKCU:\$k", "HKCU:\$k\NonPackaged") { if (Test-Path $p) { Set-ItemProperty $p Value 'Allow' } }
+    foreach ($p in "HKCU:\$k", "HKCU:\$k\NonPackaged") { if (Test-Path $p) { Set-ItemProperty $p Value 'Allow' -ErrorAction Stop } }
     if ((Get-ItemProperty "HKLM:\$k" -ErrorAction SilentlyContinue).Value -eq 'Deny') {
         if ((Invoke-Elevated "Set-ItemProperty 'HKLM:\$k' Value 'Allow'") -ne 0) { throw "accès refusé pour tout le poste, non modifié$(if ($script:ElevatedError) { " : $($script:ElevatedError)" })" }
     }
@@ -13124,9 +13125,9 @@ function Invoke-DiagTheme([string]$Key) {
     Update-DiagView $Key
     try {
         # Contrôles du catalogue rattachés à ce thème : évalués à la suite des analyses du thème.
-        $checks = Get-ThemeCatalogChecks $Key
+        $checks = @(Get-ThemeCatalogChecks $Key)
         $code = if ($Key -ne 'Catalog' -and $checks.Count) { "$($t.Fn); Get-DiagCatalog" } else { $t.Fn }
-        $rows = @(Invoke-InBackground -Functions (@($t.Fn, 'Get-MainIPv4') + $DiagHelpers + @($t.Needs | Where-Object { $_ }) | Sort-Object -Unique) -Variables @{ IsAdmin = $IsAdmin; IsServer = $IsServerDetected; NetServices = $NetServices; RootPath = $RootPath; KeyScanEnabled = $KeyScanEnabled; CatalogChecks = $checks } -Script ([scriptblock]::Create($code)) -MaxMinutes $(if ($t.Manual) { 0 } else { $DiagMaxMinutes }) | ForEach-Object { $_ })
+        $rows = @(Invoke-InBackground -Functions (@($t.Fn, 'Get-MainIPv4') + $DiagHelpers + @($t.Needs | Where-Object { $_ }) | Sort-Object -Unique) -Variables @{ IsAdmin = $IsAdmin; IsServer = $IsServerDetected; NetServices = $NetServices; RootPath = $RootPath; KeyScanEnabled = $KeyScanEnabled; LegacyToolFiles = $LegacyToolFiles; CatalogChecks = $checks } -Script ([scriptblock]::Create($code)) -MaxMinutes $(if ($t.Manual) { 0 } else { $DiagMaxMinutes }) | ForEach-Object { $_ })
         # Rien renvoyé alors que l'analyse a eu des erreurs : analyse incomplète, résultats précédents gardés.
         if (-not $rows.Count -and $script:LastBackgroundErrors -and $script:DiagResults.Contains($Key)) {
             throw "analyse incomplète ($($script:LastBackgroundErrors) erreur(s) : $($script:LastBackgroundError)) ; résultats précédents gardés"
@@ -14788,7 +14789,7 @@ function Install-Shortcut([string]$Path) {
     $where = if ($IsAdmin) { 'le bureau commun' } else { "le bureau de $env:USERNAME" }
     if ($script:OtherAccount -and -not $IsAdmin) { Write-Log "  Attention : bureau du compte $env:USERNAME" 'WARN' }
     if ($file.Extension -eq '.lnk') {
-        Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $Desktop $leaf) -Force
+        Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $Desktop $leaf) -Force -ErrorAction Stop
         return "Raccourci « $base » copié sur $where"
     }
     $content = Get-Content -LiteralPath $file.FullName
@@ -14806,12 +14807,12 @@ function Install-Shortcut([string]$Path) {
         if ($orig) { $ico = Get-Item -LiteralPath $orig }
     }
     if ($ico) {
-        New-Item -ItemType Directory -Path $IconStore -Force | Out-Null
+        New-Item -ItemType Directory -Path $IconStore -Force -ErrorAction Stop | Out-Null
         $icoDest = Join-Path $IconStore ($base + '.ico')
-        Copy-Item -LiteralPath $ico.FullName -Destination $icoDest -Force
+        Copy-Item -LiteralPath $ico.FullName -Destination $icoDest -Force -ErrorAction Stop
         $lines += "IconFile=$icoDest", 'IconIndex=0'
     }
-    Set-Content -LiteralPath (Join-Path $Desktop $leaf) -Value $lines -Encoding Default
+    Set-Content -LiteralPath (Join-Path $Desktop $leaf) -Value $lines -Encoding Default -ErrorAction Stop
     if (Test-Path "$env:SystemRoot\System32\ie4uinit.exe") { Start-Process ie4uinit.exe -ArgumentList '-show' -WindowStyle Hidden }
     "Raccourci « $base » créé sur $where"
 }
@@ -14915,13 +14916,13 @@ function Install-ChromeBookmarks([string]$HtmlPath) {
 
 # Fusionne les favoris dans un profil Chrome, sans doublon ; sauvegarde l'ancien fichier. Renvoie le nombre ajouté.
 function Import-BookmarksToProfile([string]$ProfileDir, $Items) {
-    New-Item -ItemType Directory -Path $ProfileDir -Force | Out-Null
+    New-Item -ItemType Directory -Path $ProfileDir -Force -ErrorAction Stop | Out-Null
     $file = Join-Path $ProfileDir 'Bookmarks'
     $now = Get-ChromeTime 0
     $stats = @{ MaxId = 3; Urls = New-Object 'System.Collections.Generic.HashSet[string]'; Folders = New-Object 'System.Collections.Generic.HashSet[string]' }
 
     if (Test-Path -LiteralPath $file) {
-        Copy-Item -LiteralPath $file -Destination "$file.bak_$(Get-Date -Format yyyyMMdd_HHmmss)" -Force
+        Copy-Item -LiteralPath $file -Destination "$file.bak_$(Get-Date -Format yyyyMMdd_HHmmss)" -Force -ErrorAction Stop
         $data = [IO.File]::ReadAllText($file) | ConvertFrom-Json
         foreach ($r in $data.roots.PSObject.Properties) { if ($r.Value.type) { Get-BookmarkStats $r.Value $stats } }
         $script:BookmarkId = $stats.MaxId
@@ -15279,8 +15280,8 @@ function Save-ResumeState([string[]]$Keys, [bool]$Check, [switch]$Running) {
     if ($script:OtherAccount) { $sid = Get-InteractiveUserSid; if ($sid) { $hive = "Registry::HKEY_USERS\$sid" } }
     try {
         $k = "$hive\$ResumeRunKey"
-        if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
-        Set-ItemProperty -Path $k -Name 'XPhare_Reprise' -Value (New-ResumeLauncher)
+        if (-not (Test-Path $k)) { New-Item -Path $k -Force -ErrorAction Stop | Out-Null }
+        Set-ItemProperty -Path $k -Name 'XPhare_Reprise' -Value (New-ResumeLauncher) -ErrorAction Stop
     }
     catch { $script:ResumeSaved = $false; Write-Log "  Relance automatique non programmée : $($_.Exception.Message)" 'WARN' }
     if (Test-ToolOnKey) { Write-Log '  Outil lancé depuis la clé : la laisser branchée pendant le redémarrage. Si elle change de lettre, la relance la retrouve ; sans clé, un message le dit à l''ouverture de session.' }
@@ -15820,7 +15821,7 @@ function Add-JournalEntry($Item, [string]$Text, [bool]$Failed) {
         New-Item -ItemType Directory -Path (Split-Path $JournalFile) -Force -ErrorAction SilentlyContinue | Out-Null
         # Journal d'une version précédente, sans les colonnes de durée : réécrit avec (Export-Csv -Append refuserait).
         if (-not $new -and (Get-Content -LiteralPath $JournalFile -TotalCount 1 -Encoding UTF8) -notmatch '"Debut"') {
-            $old = @(Import-Csv -LiteralPath $JournalFile -Delimiter ';' -Encoding UTF8)
+            $old = @(Import-Csv -LiteralPath $JournalFile -Delimiter ';' -Encoding UTF8 -ErrorAction Stop)
             Write-StateCsv $JournalFile @($old | Select-Object Date, Compte, Type, Element, Etat, Resultat, @{ n = 'Debut'; e = { '' } }, @{ n = 'Secondes'; e = { '' } })
         }
         $end = Get-Date
@@ -17746,8 +17747,8 @@ function Get-CollapsedGroups {
 }
 function Save-CollapsedGroups {
     try {
-        if (-not (Test-Path $ViewPrefKey)) { New-Item -Path $ViewPrefKey -Force | Out-Null }
-        Set-ItemProperty $ViewPrefKey GroupesReplies ([string[]]@($script:CollapsedGroups.Keys)) -Type MultiString
+        if (-not (Test-Path $ViewPrefKey)) { New-Item -Path $ViewPrefKey -Force -ErrorAction Stop | Out-Null }
+        Set-ItemProperty $ViewPrefKey GroupesReplies ([string[]]@($script:CollapsedGroups.Keys)) -Type MultiString -ErrorAction Stop
     }
     catch { }
 }
@@ -19078,7 +19079,7 @@ function Test-CatalogRule {
     try { $parsed = ConvertFrom-CheckSpec $spec }
     catch { [void](Show-XMessage "Règle non comprise : $($_.Exception.Message)" 'XPhare · Tester une règle' 'OK' 'Warning'); return }
     $check = @{ Id = 'essai'; Spec = $parsed; Label = 'Essai'; Level = 'err'; Fix = '' }
-    $row = @(Invoke-InBackground -Functions $DiagHelpers -Variables @{ Check = $check } -Script { Invoke-CatalogCheck $Check })[0]
+    $row = @(Invoke-InBackground -Functions $DiagHelpers -Variables @{ Check = $check } -Script { Invoke-CatalogCheck $Check })[0]  # controle-ok : Get-DiagCatalog copiée mais pas appelée
     $line = "Contrôle;$spec;Libellé à choisir;Erreur"
     try { [Windows.Clipboard]::SetText($line) } catch { }
     if (-not $row) { [void](Show-XMessage "Règle comprise : $(Format-CheckSpec $parsed).`n`nEssai impossible sur ce poste (le contrôle n'a rien renvoyé, voir le journal)." 'XPhare · Tester une règle' 'OK' 'Warning'); return }
@@ -19212,7 +19213,7 @@ function Read-ScheduledResults {
         if ($p[0] -gt $newest) { $newest = $p[0] }
     }
     if ($newest -ne $seen) {
-        try { if (-not (Test-Path $ScheduledReadKey)) { New-Item -Path $ScheduledReadKey -Force | Out-Null }; Set-ItemProperty $ScheduledReadKey PlanifieLu $newest } catch { }
+        try { if (-not (Test-Path $ScheduledReadKey)) { New-Item -Path $ScheduledReadKey -Force -ErrorAction Stop | Out-Null }; Set-ItemProperty $ScheduledReadKey PlanifieLu $newest -ErrorAction Stop } catch { }
     }
 }
 
@@ -19439,7 +19440,7 @@ function Get-IntegrityState {
     if (-not $j) { return @{ State = 'suspect' } }
     $saved = @{}; foreach ($f in @($j.Files)) { $saved["$($f.Path)".ToLowerInvariant()] = "$($f.Hash)" }
     $now = @{}; foreach ($t in Get-IntegrityTargets) { $now[$t.ToLowerInvariant()] = (Get-FileHash -LiteralPath $t -Algorithm SHA256).Hash }
-    $changed = Compare-Integrity $saved $now
+    $changed = @(Compare-Integrity $saved $now)
     @{ State = $(if ($changed.Count) { 'changed' } else { 'ok' }); Changed = $changed; Date = "$($j.Date)" }
 }
 function Test-ToolIntegrity {
@@ -20302,7 +20303,7 @@ function Export-PosteInventory {
     $base = Join-Path $LogDir ('Inventaire_{0}_{1:yyyyMMdd_HHmm}' -f $env:COMPUTERNAME, (Get-Date))
     try {
         [IO.File]::WriteAllText("$base.html", (ConvertTo-BrandHtml (ConvertTo-InventoryHtml $inv)), (New-Object Text.UTF8Encoding $true))
-        @($inv.Apps) | Export-Csv -LiteralPath "$base.csv" -Delimiter ';' -NoTypeInformation -Encoding UTF8
+        @($inv.Apps) | Export-Csv -LiteralPath "$base.csv" -Delimiter ';' -NoTypeInformation -Encoding UTF8 -ErrorAction Stop
         foreach ($f in "$base.html", "$base.csv") {
             $shared = Get-SharedFile (Split-Path -Leaf $f) 'Inventaires'
             if ($shared) { try { Copy-Item -LiteralPath $f -Destination $shared -Force -ErrorAction Stop } catch { Write-Log "Inventaire non copié dans le dossier commun : $($_.Exception.Message)" 'WARN' } }
@@ -21733,7 +21734,7 @@ function Get-PosteMemory($Visits, [string]$Pc, [string]$Client, [datetime]$Now, 
     $past = @($Visits | Where-Object { $_.Date -lt $Now.AddHours(-$VisitRecentHours) })
     $mine = @($past | Where-Object Poste -eq $Pc | Sort-Object Date)
     $last = if ($mine.Count) { $mine[-1] } else { $null }
-    $clientVisits = if ($Client) { @($past | Where-Object Client -eq $Client) } else { @() }
+    $clientVisits = @(if ($Client) { $past | Where-Object Client -eq $Client })
     $freeDelta = $null
     if ($last -and "$($last.FreeGB)" -match '^\d+([.,]\d+)?$' -and $null -ne $FreeGB) { $freeDelta = [math]::Round([double]$FreeGB - [double]("$($last.FreeGB)" -replace ',', '.'), 1) }
     [pscustomobject]@{
@@ -22678,7 +22679,7 @@ function Import-BasketList {
     if ($null -eq $r) { return }
     $f = @($r.Keys | Where-Object { $r[$_] })[0]
     if (-not $f) { return }
-    try { $keys = Read-BasketListFile $f } catch { Show-Toast "Liste illisible : $($_.Exception.Message)" 'err'; return }
+    try { $keys = @(Read-BasketListFile $f) } catch { Show-Toast "Liste illisible : $($_.Exception.Message)" 'err'; return }
     $found = @(foreach ($k in $keys) { $script:Items | Where-Object { (Get-ItemKey $_) -eq $k } | Select-Object -First 1 })
     foreach ($it in $found) { $it.Selected = $true }
     Update-Basket
@@ -22947,7 +22948,7 @@ function Show-History {
     $ContentPanel.Children.Clear()
     Start-TitleTransition
     $script:History = @(Get-InterventionHistory)
-    $st = Get-InterventionStats $script:History
+    $st = Get-InterventionStats $script:History  # controle-ok : objet avec sa propre valeur Count
     $card = {
         param([string]$Title, [string]$Body)
         $c = New-Xaml @"
@@ -23894,7 +23895,7 @@ function Export-TroubleReport {
     $name = 'Depannage_{0}_{1:yyyyMMdd_HHmm}' -f $env:COMPUTERNAME, (Get-Date)
     $stage = Join-Path $WorkDir $name
     try {
-        New-Item -ItemType Directory -Path $stage -Force | Out-Null
+        New-Item -ItemType Directory -Path $stage -Force -ErrorAction Stop | Out-Null
         $copy = {
             param($Src, $Dst)
             New-Item -ItemType Directory -Path (Split-Path $Dst) -Force -ErrorAction SilentlyContinue | Out-Null
@@ -24127,7 +24128,7 @@ function Update-FollowCard($Item) {
     else { $step.Foreground = Get-Brush '#D8D8DE' }
     $plan = $c.FindName('Plan')
     $plan.Children.Clear()
-    $names = if ($f) { @($f.Plan) } else { @() }
+    $names = @(if ($f) { $f.Plan })
     $plan.Visibility = if ($names.Count -gt 1) { 'Visible' } else { 'Collapsed' }
     for ($i = 0; $i -lt $names.Count -and $names.Count -gt 1; $i++) {
         $n = $i + 1
@@ -24480,7 +24481,7 @@ function Read-ServerWatchResult {
     $stamp = $last.Date.ToString('s')
     $seen = "$((Get-ItemProperty $ScheduledReadKey -ErrorAction SilentlyContinue).SurveillanceLue)"
     if ($stamp -le $seen) { return }
-    try { if (-not (Test-Path $ScheduledReadKey)) { New-Item -Path $ScheduledReadKey -Force | Out-Null }; Set-ItemProperty $ScheduledReadKey SurveillanceLue $stamp } catch { }
+    try { if (-not (Test-Path $ScheduledReadKey)) { New-Item -Path $ScheduledReadKey -Force -ErrorAction Stop | Out-Null }; Set-ItemProperty $ScheduledReadKey SurveillanceLue $stamp -ErrorAction Stop } catch { }
     if (-not $last.Bad.Count) { Write-Log ('Surveillance de nuit du {0:dd/MM à HH:mm} : rien à signaler' -f $last.Date); return }
     Write-Log ('Surveillance de nuit du {0:dd/MM à HH:mm} : {1} erreur(s), {2} point(s) à vérifier · voir la vue Serveur' -f $last.Date, $last.Err, $last.Warn) $(if ($last.Err) { 'ERROR' } else { 'WARN' })
     foreach ($b in @($last.Bad | Sort-Object { if ($_.State -eq 'err') { 0 } else { 1 } } | Select-Object -First 15)) { Write-Log "  $($b.Theme) · $($b.Label) : $($b.Detail)" 'WARN' }
@@ -24947,7 +24948,7 @@ function Update-ManageFilter {
     $q = if ($script:ManageFind) { $script:ManageFind.Text.Trim() } else { '' }
     foreach ($sec in @($script:ManageRows)) {
         $sec.Box.Children.Clear()
-        $match = Select-ManageRows $sec.Rows $q
+        $match = @(Select-ManageRows $sec.Rows $q)
         foreach ($r in @($match | Select-Object -First $ManageRowLimit)) { [void]$sec.Box.Children.Add((New-ManageRow $r.Row)) }
         if (-not $match.Count) { [void]$sec.Box.Children.Add((New-ServerText 'Aucune ligne ne correspond au filtre.' '#7A7A84' 12)) }
         elseif ($match.Count -gt $ManageRowLimit) { [void]$sec.Box.Children.Add((New-ServerText "… et $($match.Count - $ManageRowLimit) autre(s) : préciser le filtre pour les trouver." '#E3A008' 11.5)) }
@@ -25783,8 +25784,8 @@ Update-ViewButton
 $BtnView.Add_Click({
     $script:Compact = -not $script:Compact
     try {
-        if (-not (Test-Path $ViewPrefKey)) { New-Item -Path $ViewPrefKey -Force | Out-Null }
-        Set-ItemProperty $ViewPrefKey VueCompacte ([int]$script:Compact) -Type DWord
+        if (-not (Test-Path $ViewPrefKey)) { New-Item -Path $ViewPrefKey -Force -ErrorAction Stop | Out-Null }
+        Set-ItemProperty $ViewPrefKey VueCompacte ([int]$script:Compact) -Type DWord -ErrorAction Stop
     } catch {}
     Update-ViewButton
     $script:CardColumns = 0
@@ -26035,7 +26036,7 @@ function Set-UiZoom([double]$Z, [switch]$NoSave) {
     $script:UiZoom = $Z
     $Shell.LayoutTransform = New-Object Windows.Media.ScaleTransform $Z, $Z
     if (-not $NoSave) {
-        try { if (-not (Test-Path $ThemeKey)) { New-Item -Path $ThemeKey -Force | Out-Null }; Set-ItemProperty $ThemeKey Zoom ([int]($Z * 100)) -Type DWord } catch { }
+        try { if (-not (Test-Path $ThemeKey)) { New-Item -Path $ThemeKey -Force -ErrorAction Stop | Out-Null }; Set-ItemProperty $ThemeKey Zoom ([int]($Z * 100)) -Type DWord -ErrorAction Stop } catch { }
     }
 }
 function Step-UiZoom([int]$Dir) {
@@ -26076,7 +26077,7 @@ $BtnLook.Add_Click({
     $th.Header = if ($script:LightTheme) { 'Thème sombre (au prochain lancement)' } else { 'Thème clair (au prochain lancement)' }
     $th.Add_Click({
         $next = if ($script:LightTheme) { 'Sombre' } else { 'Clair' }
-        try { if (-not (Test-Path $ThemeKey)) { New-Item -Path $ThemeKey -Force | Out-Null }; Set-ItemProperty $ThemeKey Theme $next }
+        try { if (-not (Test-Path $ThemeKey)) { New-Item -Path $ThemeKey -Force -ErrorAction Stop | Out-Null }; Set-ItemProperty $ThemeKey Theme $next -ErrorAction Stop }
         catch { Show-Toast 'Thème non enregistré' 'err'; return }
         Write-Log "Apparence : thème $($next.ToLower()) au prochain lancement de l'outil."
         Show-Toast "Thème $($next.ToLower()) : relancer l'outil pour l'appliquer" 'info'
