@@ -218,14 +218,14 @@ function Get-ServerOverview {
 function Get-OverviewSystemCards([switch]$Server) {
     $support = Get-WindowsSupportEnd
     if ($support.End) {
-        $left = [int]($support.End - (Get-Date)).TotalDays
+        $left = ($support.End.Date - (Get-Date).Date).Days
         $detail = if ($left -lt 0) { 'plus de mises à jour de sécurité depuis le {0:dd/MM/yyyy}' -f $support.End } else { 'supportée jusqu''au {0:dd/MM/yyyy}' -f $support.End }
         New-OverviewCard 'SÉCURITÉ' 'WINDOWS' $support.Label $detail $(if ($left -lt 0) { 'err' } elseif ($left -lt 90) { 'warn' } else { 'ok' })
     }
     else { New-OverviewCard 'SÉCURITÉ' 'WINDOWS' $support.Label 'date de fin de support inconnue' 'warn' }
     $hf = Get-HotFix -ErrorAction SilentlyContinue | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn -Descending | Select-Object -First 1
     if ($hf) {
-        $d = [int]((Get-Date) - $hf.InstalledOn).TotalDays
+        $d = ((Get-Date).Date - $hf.InstalledOn.Date).Days
         New-OverviewCard 'SÉCURITÉ' 'DERNIÈRE MISE À JOUR' ('il y a {0} j' -f $d) ('{0} le {1:dd/MM/yyyy}' -f $hf.HotFixID, $hf.InstalledOn) $(if ($d -gt 60) { 'err' } elseif ($d -gt 35) { 'warn' } else { 'ok' })
     }
     else { New-OverviewCard 'SÉCURITÉ' 'DERNIÈRE MISE À JOUR' 'Inconnue' 'aucun correctif Windows lisible' 'warn' }

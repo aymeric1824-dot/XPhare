@@ -185,7 +185,10 @@ function ConvertTo-CrashRows($Events, [int]$Days = 30, [int]$Max = 4, [int]$Min 
         $mods = @($err | ForEach-Object { [pscustomobject]@{ Name = "$($_.Properties[3].Value)"; Path = "$($_.Properties[11].Value)" } } | Where-Object { $_.Name -and $_.Name -ne 'unknown' } | Group-Object Name | Sort-Object Count -Descending)
         $cf = Get-CrashFix $g.Name "$appPath" $(if ($mods.Count) { "$($mods[0].Group[0].Path)" })
         $detail = '{0} fois{1}, dernier le {2:dd/MM à HH:mm}{3}' -f $g.Count, $(if ($hang) { " dont $hang blocage(s)" }), $last, $(if ($mods.Count) { " · module fautif : $($mods[0].Name)" })
-        $r = New-DiagRow "Plantages de $($g.Name) · $Days jours" $(if ($g.Count -ge 10) { 'err' } else { 'warn' }) $detail $cf.Fix ('crash-' + (ConvertTo-DiagSlug $g.Name))
+        # Plus rien depuis une semaine : à surveiller, plus une panne en cours.
+        $quiet = [int][math]::Floor(((Get-Date) - $last).TotalDays)
+        if ($quiet -ge 7) { $detail += " · plus aucun depuis $quiet jours" }
+        $r = New-DiagRow "Plantages de $($g.Name) · $Days jours" $(if ($g.Count -ge 10 -and $quiet -lt 7) { 'err' } else { 'warn' }) $detail $cf.Fix ('crash-' + (ConvertTo-DiagSlug $g.Name))
         $r | Add-Member NoteProperty Solution $cf.Text
         $r | Add-Member NoteProperty LastCrash $last
         if ($cf.Arg) { $r | Add-Member NoteProperty FixArg "$($cf.Arg)" }
@@ -204,7 +207,8 @@ function ConvertTo-ReliabilityRows($Records, [int]$Days = 30, [int]$Max = 6) {
         $hang = @($g.Group | Where-Object SourceName -eq 'Application Hang').Count
         $path = @($g.Group | ForEach-Object { [regex]::Match("$($_.Message)", '[A-Za-z]:\\[^\r\n"]+?\.exe').Value } | Where-Object { $_ })[0]
         $a = Get-CrashFix $g.Name "$path" ''
-        $r = New-DiagRow "Plantages de $($g.Name) · $Days jours" $(if ($g.Count -ge 5) { 'err' } else { 'warn' }) ("{0} fois{1}, dernier le {2:dd/MM à HH:mm}" -f $g.Count, $(if ($hang) { " dont $hang blocage(s)" }), $last) $a.Fix ('rel-' + (ConvertTo-DiagSlug $g.Name))
+        $quiet = [int][math]::Floor(((Get-Date) - $last).TotalDays)
+        $r = New-DiagRow "Plantages de $($g.Name) · $Days jours" $(if ($g.Count -ge 5 -and $quiet -lt 7) { 'err' } else { 'warn' }) ("{0} fois{1}, dernier le {2:dd/MM à HH:mm}{3}" -f $g.Count, $(if ($hang) { " dont $hang blocage(s)" }), $last, $(if ($quiet -ge 7) { " · plus aucun depuis $quiet jours" })) $a.Fix ('rel-' + (ConvertTo-DiagSlug $g.Name))
         $r | Add-Member NoteProperty Solution $a.Text
         $r | Add-Member NoteProperty LastCrash $last
         if ($a.Arg) { $r | Add-Member NoteProperty FixArg "$($a.Arg)" }
@@ -267,7 +271,7 @@ function Get-RestoreState($Points, [datetime]$Now = (Get-Date), [int]$MaxDays = 
     $list = @($Points | Where-Object { $_ })
     if (-not $list.Count) { return @{ State = 'warn'; Detail = 'Aucun point de restauration : impossible de revenir en arrière après une mise à jour ou un pilote raté' } }
     $last = ($list | Sort-Object -Descending | Select-Object -First 1)
-    $days = [int]($Now - $last).TotalDays
+    $days = ($Now.Date - $last.Date).Days
     if ($days -gt $MaxDays) { return @{ State = 'warn'; Detail = ('Dernier point de restauration le {0:dd/MM/yyyy}, il y a {1} jours' -f $last, $days) } }
     @{ State = 'ok'; Detail = ('{0} point(s), dernier le {1:dd/MM/yyyy}' -f $list.Count, $last) }
 }

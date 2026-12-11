@@ -55,7 +55,7 @@ function Clear-OldLogs {
     $old = (Get-Date).AddDays(-$LogKeepDays)
     foreach ($x in @(Get-ChildItem -LiteralPath $LogDir -ErrorAction SilentlyContinue | Where-Object {
             $_.LastWriteTime -lt $old -and $_.FullName -ne $LogFile -and (& $plain $_) -and
-            $_.Name -match '^(Utilitaires_.+\.log|Session_.+\.txt|Detail_.+\.txt|Depannage_.+\.zip|Reseau_.+\.(csv|html)|(HP|Dell|Lenovo)_\d{8}_\d{6})$' })) {
+            $_.Name -match '^(Utilitaires_.+\.log|Session_.+\.txt|Detail_.+\.txt|Depannage_.+\.zip|AutoTest_.+|Reseau_.+\.(csv|html)|(HP|Dell|Lenovo)_\d{8}_\d{6})$' })) {
         try {
             $size += if ($x.PSIsContainer) { (Get-ChildItem -LiteralPath $x.FullName -Recurse -File -Attributes !ReparsePoint -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum } else { $x.Length }
             & $del $x; $n++

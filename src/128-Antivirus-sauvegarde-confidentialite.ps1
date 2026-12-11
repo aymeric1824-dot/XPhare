@@ -1,4 +1,4 @@
-#region Second avis antivirus, sauvegarde des données, confidentialité, réparations profondes, récupération, garantie
+﻿#region Second avis antivirus, sauvegarde des données, confidentialité, réparations profondes, récupération, garantie
 # Outils de Microsoft seulement (usage professionnel autorisé) : Safety Scanner, Defender hors ligne, Windows File
 # Recovery. Réglages de confidentialité repris de WinUtil (Chris Titus Tech, licence MIT), en stratégies machine
 # (HKLM), annulables par « Annuler la dernière correction ».
@@ -407,7 +407,7 @@ function Show-BootDiagnostic {
 
 # Garantie : date enregistrée sur le poste, sinon page du constructeur (n° de série copié pour le coller).
 function Open-Warranty {
-    $serial = "$((Get-CimInstance Win32_BIOS -ErrorAction SilentlyContinue).SerialNumber)".Trim()
+    $serial = "$((Get-CimInstance Win32_BIOS -ErrorAction SilentlyContinue).SerialNumber)".Trim() -replace '(?i)^\s*(to be filled.*|default string|system serial number|not (specified|available|applicable)|none|n/?a|0+)\s*$', ''
     $local = Get-LocalWarranty
     if ($local) { [void](Show-XMessage "Garantie $((Format-WarrantyRow $local).Detail)`nN° de série : $serial" 'XPhare · Garantie' 'OK' 'Information'); return }
     $url = Get-WarrantyUrl $PcMaker $serial

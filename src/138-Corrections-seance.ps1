@@ -1,4 +1,4 @@
-#region Corrections : type de bouton, effet annoncé, relances après désinstallation, texte matériel, points corrigés
+﻿#region Corrections : type de bouton, effet annoncé, relances après désinstallation, texte matériel, points corrigés
 
 # --- Type d'un bouton : correction automatique (« fix »), réparation automatique du thème (« auto »), ou outil à
 # ouvrir où le technicien agit lui-même (« open »).
@@ -97,7 +97,7 @@ function Get-HardwareAdvice($Row) {
     @($HardwareAdvice | Where-Object { $all -match $_.Match } | Select-Object -First 1)[0]
 }
 function Get-PosteSerial {
-    if ($null -eq $script:PosteSerial) { $script:PosteSerial = try { "$((Get-CimInstance Win32_BIOS -ErrorAction Stop).SerialNumber)".Trim() } catch { '' } }
+    if ($null -eq $script:PosteSerial) { $script:PosteSerial = try { "$((Get-CimInstance Win32_BIOS -ErrorAction Stop).SerialNumber)".Trim() -replace '(?i)^\s*(to be filled.*|default string|system serial number|not (specified|available|applicable)|none|n/?a|0+)\s*$', '' } catch { '' } }
     $script:PosteSerial
 }
 function Get-HardwareAdviceText($Row, $Advice, [string]$Model, [string]$Serial) {

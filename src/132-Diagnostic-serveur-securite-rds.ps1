@@ -1,4 +1,4 @@
-#region Diagnostic du serveur : sécurité, Bureau à distance (RDS), corrections du serveur
+﻿#region Diagnostic du serveur : sécurité, Bureau à distance (RDS), corrections du serveur
 # Adresse IPv4 ou IPv6 d'un réseau privé (ou locale) : une tentative de connexion venue d'ailleurs vient d'Internet.
 function Test-PrivateAddress([string]$Ip) {
     $Ip -match '^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|169\.254\.|::1$|fe80:|f[cd][0-9a-f]{2}:|-$)' -or -not $Ip
@@ -9,7 +9,7 @@ function Get-DiagServerSecurity {
     $add = { param($Label, $State, $Detail, $Fix, $Arg, $Solution) Add-ServerRow $rows $Label $State $Detail $Fix $Arg $Solution }
     $sup = Get-ServerSupportEnd
     if ($sup.End) {
-        $left = [int]($sup.End - (Get-Date)).TotalDays
+        $left = ($sup.End.Date - (Get-Date).Date).Days
         $state = if ($left -lt 0) { 'err' } elseif ($left -lt 365) { 'warn' } else { 'ok' }
         $detail = if ($left -lt 0) { '{0} : plus de correctifs de sécurité depuis le {1:dd/MM/yyyy}' -f $sup.Label, $sup.End } else { '{0} : supporté jusqu''au {1:dd/MM/yyyy}' -f $sup.Label, $sup.End }
         & $add 'Fin de support de Windows Server' $state $detail '' '' 'planifier la migration vers Windows Server 2022 ou 2025 avec le client (licences, matériel, rôles à déplacer)'
@@ -23,7 +23,7 @@ function Get-DiagServerSecurity {
     else { & $add 'Redémarrage en attente' 'ok' 'Aucun' }
     $last = Get-HotFix -ErrorAction SilentlyContinue | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn -Descending | Select-Object -First 1
     if ($last) {
-        $days = [int]((Get-Date) - $last.InstalledOn).TotalDays
+        $days = ((Get-Date).Date - $last.InstalledOn.Date).Days
         $state = if ($days -gt 60) { 'err' } elseif ($days -gt 35) { 'warn' } else { 'ok' }
         & $add 'Correctifs de sécurité' $state ('Dernier correctif {0} installé le {1:dd/MM/yyyy} (il y a {2} jour(s))' -f $last.HotFixID, $last.InstalledOn, $days) '' '' 'installer les mises à jour hors heures de travail (Windows Update, ou sconfig option 6 sur Server Core), puis redémarrer'
     }
@@ -87,7 +87,7 @@ function Add-ServerAdAccountRows($add) {
         if ($sa.Count) { & $add 'Administrateurs du schéma' 'warn' "$($sa.Count) membre(s) : ce groupe doit rester vide hors modification du schéma" '' '' 'retirer les membres du groupe Administrateurs du schéma' }
         $k = [ADSI]"LDAP://CN=krbtgt,CN=Users,$dn"
         $set = [datetime]::FromFileTime($k.ConvertLargeIntegerToInt64($k.pwdLastSet.Value))
-        $age = [int]((Get-Date) - $set).TotalDays
+        $age = ((Get-Date).Date - $set.Date).Days
         & $add 'Compte krbtgt' $(if ($age -gt 365) { 'warn' } else { 'ok' }) ('Mot de passe changé le {0:dd/MM/yyyy} (il y a {1} jour(s))' -f $set, $age) '' '' 'changer le mot de passe du compte krbtgt deux fois, à 24 h d''intervalle (script New-KrbtgtKeys de Microsoft), après vérification de la réplication'
     }
     catch { & $add 'Comptes du domaine' 'warn' "Lecture impossible : $($_.Exception.Message)" '' '' 'relancer l''analyse avec un compte administrateur du domaine' }
@@ -148,7 +148,7 @@ function Add-ServerRdpCertRows($add) {
     if (-not $hash) { return }
     $c = @(Get-ChildItem 'Cert:\LocalMachine\My', 'Cert:\LocalMachine\Remote Desktop' -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $hash })[0]
     if (-not $c -or $c.Subject -eq $c.Issuer) { return }
-    $left = [int]($c.NotAfter - (Get-Date)).TotalDays
+    $left = ($c.NotAfter.Date - (Get-Date).Date).Days
     & $add 'Certificat du Bureau à distance' $(if ($left -lt 0) { 'err' } elseif ($left -lt 30) { 'warn' } else { 'ok' }) ('{0}, expire le {1:dd/MM/yyyy}' -f $c.Subject, $c.NotAfter) '' '' 'renouveler le certificat (autorité interne ou fournisseur) puis le choisir dans les propriétés du déploiement RDS'
 }
 

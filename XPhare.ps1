@@ -46,7 +46,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 #region Version publiée
 # Numéro de la version publiée sur GitHub (aaaa.mm.jj, puis .2, .3… pour une deuxième version le même jour).
 # Changé seulement par Publier.ps1, jamais à la main : il est comparé à celui du manifeste en ligne.
-$ReleaseVersion = '2026.12.11.5'
+$ReleaseVersion = '2026.12.11.6'
 # Manifeste de la dernière version publiée (numéro, fichier, empreinte SHA-256), écrit par Publier.ps1.
 # Le catalogue peut en donner un autre (Réglage;MiseAJour;https://…) ou couper la vérification (Réglage;MiseAJour;Non).
 $UpdateManifestUrl = 'https://raw.githubusercontent.com/aymeric1824-dot/XPhare/main/version.json'
@@ -183,7 +183,7 @@ function Clear-OldLogs {
     $old = (Get-Date).AddDays(-$LogKeepDays)
     foreach ($x in @(Get-ChildItem -LiteralPath $LogDir -ErrorAction SilentlyContinue | Where-Object {
             $_.LastWriteTime -lt $old -and $_.FullName -ne $LogFile -and (& $plain $_) -and
-            $_.Name -match '^(Utilitaires_.+\.log|Session_.+\.txt|Detail_.+\.txt|Depannage_.+\.zip|Reseau_.+\.(csv|html)|(HP|Dell|Lenovo)_\d{8}_\d{6})$' })) {
+            $_.Name -match '^(Utilitaires_.+\.log|Session_.+\.txt|Detail_.+\.txt|Depannage_.+\.zip|AutoTest_.+|Reseau_.+\.(csv|html)|(HP|Dell|Lenovo)_\d{8}_\d{6})$' })) {
         try {
             $size += if ($x.PSIsContainer) { (Get-ChildItem -LiteralPath $x.FullName -Recurse -File -Attributes !ReparsePoint -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum } else { $x.Length }
             & $del $x; $n++
@@ -2724,15 +2724,34 @@ function Read-ClientData([int]$Days) {
 }
 
 # État actuel du poste : cartes réseau, Wi-Fi, économie d'énergie, VPN, transport du Bureau à distance, mise en veille.
+# Texte de netsh, lu octet par octet : Windows 11 26H2 l'écrit en UTF-8 (espaces insécables avant les deux-points), les
+# versions plus anciennes dans la page de codes de la console. Lu comme l'un ou l'autre, le signal et le canal étaient vides.
+function Get-NetshLines([string]$Arguments) {
+    $i = New-Object Diagnostics.ProcessStartInfo (Join-Path $env:SystemRoot 'System32\netsh.exe'), $Arguments
+    $i.UseShellExecute = $false; $i.RedirectStandardOutput = $true; $i.CreateNoWindow = $true
+    $p = $null; $m = New-Object IO.MemoryStream
+    try {
+        $p = [Diagnostics.Process]::Start($i)
+        $p.StandardOutput.BaseStream.CopyTo($m)
+        [void]$p.WaitForExit(5000)
+        $b = $m.ToArray()
+        $t = try { (New-Object Text.UTF8Encoding $false, $true).GetString($b) }
+             catch { [Text.Encoding]::GetEncoding([Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage).GetString($b) }
+        $t.Replace([string][char]0xA0, ' ') -split '\r?\n'
+    }
+    catch { }
+    finally { $m.Dispose(); if ($p) { $p.Dispose() } }
+}
+
 function Get-ClientSnapshot {
     $rows = New-Object System.Collections.ArrayList
     $add = { param($l, $v, $s) [void]$rows.Add([pscustomobject]@{ Label = $l; Value = "$v"; State = $s }) }
     $up = @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object Status -eq 'Up')
-    $phys = @($up | Where-Object { $_.HardwareInterface })
+    $phys = @($up | Where-Object { $_.HardwareInterface -and $_.InterfaceDescription -notmatch 'loopback|npcap' })
     foreach ($a in $phys) { & $add "Carte réseau « $($a.Name) »" "$($a.InterfaceDescription) · $($a.LinkSpeed)" 'ok' }
     $vpn = @($up | Where-Object { $_.InterfaceDescription -match 'VPN|TAP-|WireGuard|Fortinet|AnyConnect|PANGP|GlobalProtect|SonicWall|Wintun|TUN|Sophos|Stormshield' })
     & $add 'VPN connecté' $(if ($vpn.Count) { ($vpn | ForEach-Object InterfaceDescription) -join ', ' } else { 'aucun' }) 'info'
-    $wl = (& netsh.exe wlan show interfaces 2>$null) -join "`n"
+    $wl = (Get-NetshLines 'wlan show interfaces') -join "`n"
     $wifiSig = $null
     if ($wl -match '(?m)^\s*SSID\s*:\s*(.+)$') {
         $ssid = $Matches[1].Trim()
@@ -5580,7 +5599,7 @@ function Get-ManageDirectorySections($Info) {
         $left = [int][math]::Floor(($_.Expires - $now).TotalDays)
         @{ Title = $userLabel[$_.Dn]; Detail = $(if ($left -lt 0) { "expiré depuis le $(Format-AdDate $_.Expires) : connexion refusée" } else { "expire le $(Format-AdDate $_.Expires) (dans $left jour(s))" }); State = $(if ($left -lt 0) { 'err' } else { 'warn' }) } })
     $computers = foreach ($c in @($Info.Computers | Sort-Object { if ($_.LastLogon) { $_.LastLogon } else { [datetime]::MinValue } })) {
-        $idle = if ($c.LastLogon) { [int]($now - $c.LastLogon).TotalDays }
+        $idle = if ($c.LastLogon) { ($now.Date - $c.LastLogon.Date).Days }
         $d = @{ Dn = $c.Dn; Name = $c.Name }
         $acts = @()
         $self = $c.Name -eq $env:COMPUTERNAME
@@ -5854,7 +5873,7 @@ function Get-ManageVmsSections($Info) {
         if ($v.Repl -eq 'Critical') { $state = 'err' }
         $snapText = if ($v.Snaps) { " · $($v.Snaps) point(s) de contrôle, le plus ancien du {0:dd/MM/yyyy}" -f $v.OldestSnap }
         @{ Title = $v.Name
-           Detail = "$(if ($fr[$v.State]) { $fr[$v.State] } else { $v.State })$(if ($v.State -eq 'Running' -and $v.Uptime) { " depuis $([int]$v.Uptime.TotalDays) j" }) · $('{0:N0}' -f ($v.Memory / 1GB)) Go · $($v.Cpu) processeur(s) · disques $('{0:N0}' -f ($v.Disk / 1GB)) Go$snapText$(if ($v.Repl -and $v.Repl -ne 'NotApplicable') { " · réplication : $($v.Repl)" })"
+           Detail = "$(if ($fr[$v.State]) { $fr[$v.State] } else { $v.State })$(if ($v.State -eq 'Running' -and $v.Uptime) { " depuis $([int][math]::Floor($v.Uptime.TotalDays)) j" }) · $('{0:N0}' -f ($v.Memory / 1GB)) Go · $($v.Cpu) processeur(s) · disques $('{0:N0}' -f ($v.Disk / 1GB)) Go$snapText$(if ($v.Repl -and $v.Repl -ne 'NotApplicable') { " · réplication : $($v.Repl)" })"
            State = $state; Actions = @(Get-VmActions $v) }
     }
     @(@{ Header = 'MACHINES VIRTUELLES'; Rows = @($rows); Empty = 'Aucune machine virtuelle.'
@@ -6334,7 +6353,8 @@ function Get-PosteInfo {
               else { "Groupe de travail $($cs.Workgroup)" }
     [ordered]@{
         'PC'         = $env:COMPUTERNAME
-        'N° série'   = $bios.SerialNumber
+        # Textes d'usine des PC assemblés (« To be filled by O.E.M. ») : pas un numéro.
+        'N° série'   = $(if ($sn = "$($bios.SerialNumber)".Trim() -replace '(?i)^\s*(to be filled.*|default string|system serial number|not (specified|available|applicable)|none|n/?a|0+)\s*$', '') { $sn } else { 'non renseigné' })
         'Modèle'     = $model
         'Windows'    = '{0} {1} ({2}.{3})' -f ($os.Caption -replace '^Microsoft\s+', ''), $cv.DisplayVersion, $cv.CurrentBuild, $cv.UBR
         'RAM'        = $(if ($cs.TotalPhysicalMemory) { '{0:N0} Go' -f ($cs.TotalPhysicalMemory / 1GB) })
@@ -6403,7 +6423,7 @@ function Show-PosteInfo {
         })
         [void]$InfoPanel.Children.Add($row)
     }
-    $PosteSummary.Text = "$($info['PC']) · $($info['N° série'])"
+    $PosteSummary.Text = "$($info['PC'])$(if ($info['N° série'] -ne 'non renseigné') { " · $($info['N° série'])" })"
 }
 #endregion
 
@@ -6589,14 +6609,14 @@ function Get-PosteChecks($LastRun) {
     # Correctifs du système (cumulatives, sécurité, .NET) : les signatures Defender, quotidiennes, ne comptent pas.
     $last = Get-HotFix -ErrorAction SilentlyContinue | Where-Object InstalledOn | Sort-Object InstalledOn -Descending | Select-Object -First 1
     if ($last) {
-        $days = [int]((Get-Date) - $last.InstalledOn).TotalDays
+        $days = ((Get-Date).Date - $last.InstalledOn.Date).Days
         & $add 'Mises à jour Windows' $(if ($days -gt 60) { 'err' } elseif ($days -gt 35) { 'warn' } else { 'ok' }) ('Dernier correctif {0} installé le {1:dd/MM/yyyy} (il y a {2} jour(s))' -f $last.HotFixID, $last.InstalledOn, $days) 'lancer « Installer les mises à jour Windows » ; si elles échouent encore, Diagnostic › Réinitialiser Windows Update' 'WuOpen'
     }
     else { & $add 'Mises à jour Windows' 'err' 'Aucun correctif Windows installé' 'lancer « Installer les mises à jour Windows »' 'WuOpen' }
 
     $support = Get-WindowsSupportEnd
     if ($support.End) {
-        $left = [int]($support.End - (Get-Date)).TotalDays
+        $left = ($support.End.Date - (Get-Date).Date).Days
         $state = if ($left -lt 0) { 'err' } elseif ($left -lt 90) { 'warn' } else { 'ok' }
         $detail = if ($left -lt 0) { '{0} : plus de mises à jour de sécurité depuis le {1:dd/MM/yyyy}' -f $support.Label, $support.End }
                   else { '{0} : supportée jusqu''au {1:dd/MM/yyyy}' -f $support.Label, $support.End }
@@ -7205,7 +7225,7 @@ function Show-BootDiagnostic {
 
 # Garantie : date enregistrée sur le poste, sinon page du constructeur (n° de série copié pour le coller).
 function Open-Warranty {
-    $serial = "$((Get-CimInstance Win32_BIOS -ErrorAction SilentlyContinue).SerialNumber)".Trim()
+    $serial = "$((Get-CimInstance Win32_BIOS -ErrorAction SilentlyContinue).SerialNumber)".Trim() -replace '(?i)^\s*(to be filled.*|default string|system serial number|not (specified|available|applicable)|none|n/?a|0+)\s*$', ''
     $local = Get-LocalWarranty
     if ($local) { [void](Show-XMessage "Garantie $((Format-WarrantyRow $local).Detail)`nN° de série : $serial" 'XPhare · Garantie' 'OK' 'Information'); return }
     $url = Get-WarrantyUrl $PcMaker $serial
@@ -7582,14 +7602,42 @@ function Get-DiagEvents([string]$Log, [string[]]$Provider, [int[]]$Id, [int]$Day
 }
 
 # Port TCP joignable dans le délai (nom ou adresse).
-function Test-TcpPort([string]$HostName, [int]$Port, [int]$TimeoutMs = 1500) {
-    $c = New-Object Net.Sockets.TcpClient
+# Serveur joignable sur ce port. Le nom est cherché à part : sans DNS (box, NAS), Windows met 2 à 3 s à le trouver, et
+# l'essai de connexion échouait alors que le serveur répondait (« lecteurs réseau injoignables » à tort).
+function Test-TcpPort([string]$HostName, [int]$Port, [int]$TimeoutMs = 1500, [int]$NameTimeoutMs = 5000) {
+    if (-not $HostName) { return $false }
+    $ip = $null
+    $list = if ([Net.IPAddress]::TryParse($HostName, [ref]$ip)) { @($ip) }
+            else {
+                try { $d = [Net.Dns]::GetHostAddressesAsync($HostName); if ($d.Wait($NameTimeoutMs)) { @($d.Result | Sort-Object { "$($_.AddressFamily)" -ne 'InterNetwork' } | Select-Object -First 1) } } catch { }
+            }
+    if (-not $list) { return $false }
+    $c = New-Object Net.Sockets.TcpClient (@($list)[0].AddressFamily)
     try {
-        $ar = $c.BeginConnect($HostName, $Port, $null, $null)
+        $ar = $c.BeginConnect(@($list)[0], $Port, $null, $null)
         if ($ar.AsyncWaitHandle.WaitOne($TimeoutMs) -and $c.Connected) { $c.EndConnect($ar); $true } else { $false }
     }
     catch { $false }
     finally { $c.Close() }
+}
+
+# Texte de netsh, lu octet par octet : Windows 11 26H2 l'écrit en UTF-8 (espaces insécables avant les deux-points), les
+# versions plus anciennes dans la page de codes de la console. Lu comme l'un ou l'autre, le signal et le canal étaient vides.
+function Get-NetshLines([string]$Arguments) {
+    $i = New-Object Diagnostics.ProcessStartInfo (Join-Path $env:SystemRoot 'System32\netsh.exe'), $Arguments
+    $i.UseShellExecute = $false; $i.RedirectStandardOutput = $true; $i.CreateNoWindow = $true
+    $p = $null; $m = New-Object IO.MemoryStream
+    try {
+        $p = [Diagnostics.Process]::Start($i)
+        $p.StandardOutput.BaseStream.CopyTo($m)
+        [void]$p.WaitForExit(5000)
+        $b = $m.ToArray()
+        $t = try { (New-Object Text.UTF8Encoding $false, $true).GetString($b) }
+             catch { [Text.Encoding]::GetEncoding([Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage).GetString($b) }
+        $t.Replace([string][char]0xA0, ' ') -split '\r?\n'
+    }
+    catch { }
+    finally { $m.Dispose(); if ($p) { $p.Dispose() } }
 }
 
 # Adresse IPv4 en entier non signé, et réseau d'une adresse pour un préfixe (/24…).
@@ -7738,7 +7786,7 @@ function Get-DiagCatalog {
     foreach ($c in @($CatalogChecks)) { [void]$rows.Add((Invoke-CatalogCheck $c)) }
     , $rows
 }
-$DiagHelpers = 'Get-DiagEvents', 'Test-TcpPort', 'ConvertTo-IPv4Int', 'Get-IPv4Network', 'ConvertFrom-IPv4Int', 'Get-FolderSize', 'Get-DiskItems',
+$DiagHelpers = 'Get-DiagEvents', 'Test-TcpPort', 'Get-NetshLines', 'ConvertTo-IPv4Int', 'Get-IPv4Network', 'ConvertFrom-IPv4Int', 'Get-FolderSize', 'Get-DiskItems',
                'ConvertTo-DiagSlug', 'New-DiagRow', 'Get-KnownErrorCodes', 'Invoke-CatalogCheck', 'Get-DiagCatalog'
 
 function Get-DiagStability {
@@ -7901,7 +7949,11 @@ function Get-DiagTimeline {
     $push = { param($t, [string]$Cat, [string]$Text) [void]$ev.Add([pscustomobject]@{ Day = $t.Date; Cat = $Cat; Text = $Text }) }
     $short = { param([string]$s, [int]$n = 60) $s = ($s -replace '\s+', ' ').Trim(); if ($s.Length -gt $n) { $s.Substring(0, $n - 1) + '…' } else { $s } }
     # Changements
-    foreach ($e in Get-DiagEvents 'Application' 'MsiInstaller' 1033, 1034 -Days $days) { & $push $e.TimeCreated $(if ($e.Id -eq 1033) { 'Installé' } else { 'Désinstallé' }) (& $short "$($e.Properties[0].Value)") }
+    foreach ($e in Get-DiagEvents 'Application' 'MsiInstaller' 1033, 1034 -Days $days) {
+        # 4e valeur : code de fin (0, ou 1641 / 3010 : réussi, redémarrage). Autre : rien n'a été installé ni retiré.
+        $done = "$($e.Properties[3].Value)" -in '', '0', '1641', '3010'
+        & $push $e.TimeCreated $(if (-not $done) { '?Installation en échec' } elseif ($e.Id -eq 1033) { 'Installé' } else { 'Désinstallé' }) (& $short "$($e.Properties[0].Value)")
+    }
     foreach ($e in Get-DiagEvents 'System' 'Microsoft-Windows-WindowsUpdateClient' 19 -Days $days) {
         $t = "$($e.Properties[0].Value)"
         # Signatures de Defender (plusieurs fois par jour) : sans intérêt ici.
@@ -7928,7 +7980,7 @@ function Get-DiagTimeline {
             $name = $c.Name.TrimStart('!', '?')
             $texts = @($c.Group | ForEach-Object Text | Where-Object { $_ })
             # Premier caractère : « ! » grave, « ? » à surveiller (comparé tel quel : avec -like, « ? » serait un joker).
-            if ($c.Name[0] -eq '!') { $state = 'err'; $problems++ } elseif ($c.Name[0] -eq '?') { $problems++; if ($state -eq 'ok' -and ($c.Count -ge 3 -or $name -eq 'Pilote graphique')) { $state = 'warn' } }
+            if ($c.Name[0] -eq '!') { $state = 'err'; $problems++ } elseif ($c.Name[0] -eq '?') { $problems++; if ($state -eq 'ok' -and (($c.Count -ge 3 -and $name -ne 'Installation en échec') -or $name -eq 'Pilote graphique')) { $state = 'warn' } }
             $parts += if ($c.Name -match '^[!?]') {
                 "$name × $($c.Count)$(if ($texts.Count) { ' (' + ((($texts | Group-Object | Sort-Object Count -Descending | Select-Object -First 3 | ForEach-Object { if ($_.Count -gt 1) { "$($_.Name) ×$($_.Count)" } else { $_.Name } })) -join ', ') + ')' })"
             } else { "$name : $((@($texts | Sort-Object -Unique) | Select-Object -First 4) -join ', ')$(if (@($texts | Sort-Object -Unique).Count -gt 4) { " (+$(@($texts | Sort-Object -Unique).Count - 4))" })" }
@@ -8197,19 +8249,20 @@ function Get-DiagNetwork {
     $rows = New-Object System.Collections.ArrayList
     $add = { param($Label, $State, $Detail, $Fix, $Id) [void]$rows.Add((New-DiagRow $Label $State $Detail $Fix $Id)) }
 
-    $up = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object Status -eq 'Up')
+    # Npcap (Wireshark) se déclare carte physique toujours branchée : écartée, elle cachait une vraie absence de réseau.
+    $up = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -notmatch 'loopback|npcap' })
     if (-not $up.Count) { & $add 'Carte réseau' 'err' 'Aucune carte connectée : câble débranché, Wi-Fi coupé ou mode avion' 'NetStack'; return , $rows }
     foreach ($a in $up) {
         $wifi = "$($a.PhysicalMediaType)" -match '802\.11|Wireless' -or $a.NdisPhysicalMedium -eq 9
         if ($wifi) {
-            $w = (& netsh.exe wlan show interfaces) -join "`n"
+            $w = (Get-NetshLines 'wlan show interfaces') -join "`n"
             $sig = if ($w -match 'Signal\s*:\s*(\d+)\s*%') { [int]$Matches[1] }
             $ssid = if ($w -match '(?m)^\s*SSID\s*:\s*(.+)$') { $Matches[1].Trim() }
             $ch = if ($w -match '(?m)^\s*(Canal|Channel)\s*:\s*(\d+)') { [int]$Matches[2] }
             $band = if ($w -match '(?m)^\s*(Bande|Band)\s*:\s*(.+)$') { $Matches[2].Trim() } elseif ($ch) { if ($ch -gt 14) { '5 GHz' } else { '2,4 GHz' } }
             $state = if ($sig -and $sig -lt 40) { 'err' } elseif (($sig -and $sig -lt 60) -or $band -match '^2') { 'warn' } else { 'ok' }
             $tip = if ($sig -and $sig -lt 60) { ' · signal faible : rapprocher le PC de la borne' } elseif ($band -match '^2') { ' · 2,4 GHz : plus lent et plus encombré que le 5 GHz' }
-            & $add 'Connexion Wi-Fi' $state ("« $ssid » · signal $sig % · $band · $($a.LinkSpeed)$tip")
+            & $add 'Connexion Wi-Fi' $state ("« $ssid » · $(if ($sig) { "signal $sig %" } else { 'signal non lu' })$(if ($band) { " · $band" }) · $($a.LinkSpeed)$tip")
         }
         else {
             $slow = $a.ReceiveLinkSpeed -and $a.ReceiveLinkSpeed -lt 1e9
@@ -8272,11 +8325,12 @@ function Get-DiagNetwork {
     foreach ($k in Get-ChildItem 'HKCU:\Network' -ErrorAction SilentlyContinue) { $drives["$($k.PSChildName.ToUpper()):"] = (Get-ItemProperty $k.PSPath).RemotePath }
     foreach ($d in Get-CimInstance Win32_MappedLogicalDisk -ErrorAction SilentlyContinue) { $drives[$d.Name] = $d.ProviderName }
     if ($drives.Count) {
-        $bad = @(); $okList = @()
+        $bad = @(); $okList = @(); $seen = @{}
         foreach ($l in $drives.Keys | Sort-Object) {
             $path = $drives[$l]
             $srv = ($path -split '\\' | Where-Object { $_ })[0]
-            if ($srv -and (Test-TcpPort $srv 445)) { $okList += "$l $path" } else { $bad += "$l $path" }
+            if ($srv -and -not $seen.ContainsKey("$srv")) { $seen["$srv"] = Test-TcpPort $srv 445 3000 }
+            if ($srv -and $seen["$srv"]) { $okList += "$l $path" } else { $bad += "$l $path" }
         }
         & $add 'Lecteurs réseau' $(if ($bad.Count) { 'err' } else { 'ok' }) $(
             if ($bad.Count) { "Injoignable(s) : $($bad -join ', ') · serveur éteint, hors du réseau du client ou VPN coupé$(if ($okList.Count) { " · accessibles : $($okList -join ', ')" })" } else { $okList -join ' · ' })
@@ -8325,7 +8379,7 @@ function Get-DiagNetwork {
 
     # Proxy de Windows (WinHTTP : Windows Update, winget, services, Office en partie) comparé à celui des navigateurs
     # (WinINET) : différents, certains logiciels passent et d'autres non.
-    $wh = "$((& netsh.exe winhttp show proxy 2>$null) -join ' ')"
+    $wh = "$((Get-NetshLines 'winhttp show proxy') -join ' ')"
     $whProxy = if ($wh -match '(?:Proxy Server\(s\)|Serveur\(s\) proxy)\s*:\s*(\S+)') { $Matches[1] } else { '' }
     $ieProxy = if ($is.ProxyEnable -eq 1 -and $is.ProxyServer) { "$($is.ProxyServer)" } else { '' }
     if ($wh) {
@@ -8413,15 +8467,15 @@ function Get-DiagNetDeep {
         $bssids = @($conn | ForEach-Object { if ($_.Message -match '(?m)BSSID\s*:\s*([0-9a-fA-F:-]{17})') { $Matches[1].ToLower() } } | Sort-Object -Unique)
         if ($disc.Count + $fail.Count + $conn.Count) {
             & $add 'Décrochages Wi-Fi · 7 jours' $(if ($disc.Count + $fail.Count -gt 25) { 'err' } elseif ($disc.Count + $fail.Count -gt 10) { 'warn' } else { 'ok' }) (
-                '{0} connexion(s), {1} déconnexion(s), {2} échec(s) · {3} borne(s) différente(s){4}' -f $conn.Count, $disc.Count, $fail.Count, $bssids.Count, $(if ($top) { " · raisons : $top" }))
+                '{0} connexion(s), {1} déconnexion(s), {2} échec(s){3}{4}' -f $conn.Count, $disc.Count, $fail.Count, $(if ($bssids.Count) { " · $($bssids.Count) borne(s) différente(s)" }), $(if ($top) { " · raisons : $top" }))
         }
         elseif (-not $IsAdmin) { & $add 'Décrochages Wi-Fi · 7 jours' 'warn' 'Journal Wi-Fi lisible en administrateur seulement' }
 
-        $cur = (& netsh.exe wlan show interfaces) -join "`n"
+        $cur = (Get-NetshLines 'wlan show interfaces') -join "`n"
         $myCh = if ($cur -match '(?m)^\s*(Canal|Channel)\s*:\s*(\d+)') { [int]$Matches[2] }
         $mySsid = if ($cur -match '(?m)^\s*SSID\s*:\s*(.+)$') { $Matches[1].Trim() }
         $nets = @(); $ssid = $null; $n = $null
-        foreach ($l in @(& netsh.exe wlan show networks mode=bssid)) {
+        foreach ($l in @(Get-NetshLines 'wlan show networks mode=bssid')) {
             if ($l -match '^SSID \d+\s*:\s*(.*)$') { $ssid = $Matches[1].Trim() }
             elseif ($l -match '^\s*BSSID \d+\s*:\s*(\S+)') { $n = [pscustomobject]@{ Ssid = $ssid; Bssid = $Matches[1]; Signal = 0; Ch = 0 }; $nets += $n }
             elseif ($n -and $l -match '^\s*Signal\s*:\s*(\d+)\s*%') { $n.Signal = [int]$Matches[1] }
@@ -9407,7 +9461,7 @@ function Get-DiagServerSecurity {
     $add = { param($Label, $State, $Detail, $Fix, $Arg, $Solution) Add-ServerRow $rows $Label $State $Detail $Fix $Arg $Solution }
     $sup = Get-ServerSupportEnd
     if ($sup.End) {
-        $left = [int]($sup.End - (Get-Date)).TotalDays
+        $left = ($sup.End.Date - (Get-Date).Date).Days
         $state = if ($left -lt 0) { 'err' } elseif ($left -lt 365) { 'warn' } else { 'ok' }
         $detail = if ($left -lt 0) { '{0} : plus de correctifs de sécurité depuis le {1:dd/MM/yyyy}' -f $sup.Label, $sup.End } else { '{0} : supporté jusqu''au {1:dd/MM/yyyy}' -f $sup.Label, $sup.End }
         & $add 'Fin de support de Windows Server' $state $detail '' '' 'planifier la migration vers Windows Server 2022 ou 2025 avec le client (licences, matériel, rôles à déplacer)'
@@ -9421,7 +9475,7 @@ function Get-DiagServerSecurity {
     else { & $add 'Redémarrage en attente' 'ok' 'Aucun' }
     $last = Get-HotFix -ErrorAction SilentlyContinue | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn -Descending | Select-Object -First 1
     if ($last) {
-        $days = [int]((Get-Date) - $last.InstalledOn).TotalDays
+        $days = ((Get-Date).Date - $last.InstalledOn.Date).Days
         $state = if ($days -gt 60) { 'err' } elseif ($days -gt 35) { 'warn' } else { 'ok' }
         & $add 'Correctifs de sécurité' $state ('Dernier correctif {0} installé le {1:dd/MM/yyyy} (il y a {2} jour(s))' -f $last.HotFixID, $last.InstalledOn, $days) '' '' 'installer les mises à jour hors heures de travail (Windows Update, ou sconfig option 6 sur Server Core), puis redémarrer'
     }
@@ -9485,7 +9539,7 @@ function Add-ServerAdAccountRows($add) {
         if ($sa.Count) { & $add 'Administrateurs du schéma' 'warn' "$($sa.Count) membre(s) : ce groupe doit rester vide hors modification du schéma" '' '' 'retirer les membres du groupe Administrateurs du schéma' }
         $k = [ADSI]"LDAP://CN=krbtgt,CN=Users,$dn"
         $set = [datetime]::FromFileTime($k.ConvertLargeIntegerToInt64($k.pwdLastSet.Value))
-        $age = [int]((Get-Date) - $set).TotalDays
+        $age = ((Get-Date).Date - $set.Date).Days
         & $add 'Compte krbtgt' $(if ($age -gt 365) { 'warn' } else { 'ok' }) ('Mot de passe changé le {0:dd/MM/yyyy} (il y a {1} jour(s))' -f $set, $age) '' '' 'changer le mot de passe du compte krbtgt deux fois, à 24 h d''intervalle (script New-KrbtgtKeys de Microsoft), après vérification de la réplication'
     }
     catch { & $add 'Comptes du domaine' 'warn' "Lecture impossible : $($_.Exception.Message)" '' '' 'relancer l''analyse avec un compte administrateur du domaine' }
@@ -9546,7 +9600,7 @@ function Add-ServerRdpCertRows($add) {
     if (-not $hash) { return }
     $c = @(Get-ChildItem 'Cert:\LocalMachine\My', 'Cert:\LocalMachine\Remote Desktop' -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $hash })[0]
     if (-not $c -or $c.Subject -eq $c.Issuer) { return }
-    $left = [int]($c.NotAfter - (Get-Date)).TotalDays
+    $left = ($c.NotAfter.Date - (Get-Date).Date).Days
     & $add 'Certificat du Bureau à distance' $(if ($left -lt 0) { 'err' } elseif ($left -lt 30) { 'warn' } else { 'ok' }) ('{0}, expire le {1:dd/MM/yyyy}' -f $c.Subject, $c.NotAfter) '' '' 'renouveler le certificat (autorité interne ou fournisseur) puis le choisir dans les propriétés du déploiement RDS'
 }
 
@@ -9933,7 +9987,7 @@ function Get-DiagHardware {
     $mods = @(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue)
     $slots = (Get-CimInstance Win32_PhysicalMemoryArray -ErrorAction SilentlyContinue | Measure-Object MemoryDevices -Sum).Sum
     if ($mods.Count) {
-        $desc = ($mods | ForEach-Object { '{0} : {1:N0} Go {2} MHz {3}' -f $(if ($_.DeviceLocator) { $_.DeviceLocator } else { $_.BankLabel }), ($_.Capacity / 1GB), $(if ($_.ConfiguredClockSpeed) { $_.ConfiguredClockSpeed } else { $_.Speed }), "$($_.Manufacturer)".Trim() }) -join ' · '
+        $desc = ($mods | ForEach-Object { '{0} : {1:N0} Go {2} MHz {3}' -f $(if ($_.DeviceLocator) { $_.DeviceLocator } else { $_.BankLabel }), ($_.Capacity / 1GB), $(if ($_.ConfiguredClockSpeed) { $_.ConfiguredClockSpeed } else { $_.Speed }), $(if ("$($_.Manufacturer)".Trim() -in "", "Unknown", "Undefined") { "$($_.PartNumber)".Trim() } else { "$($_.Manufacturer)".Trim() }) }) -join ' · '
         $notes = @(); $state = 'ok'
         $soldered = $mods.Count -eq 1 -and $slots -le 1
         if ($mods.Count -eq 1 -and -not $soldered) { $state = 'warn'; $notes += 'une seule barrette : mémoire en simple canal, graphismes et performances réduits · ajouter une barrette identique' }
@@ -10102,11 +10156,11 @@ function Get-DiagRdp {
             $causes = @(); $fix = $null
             $wifi = Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and ("$($_.PhysicalMediaType)" -match '802\.11|Wireless' -or $_.NdisPhysicalMedium -eq 9) } | Select-Object -First 1
             if ($wifi) {
-                $sig = if (((& netsh.exe wlan show interfaces) -join "`n") -match 'Signal\s*:\s*(\d+)\s*%') { [int]$Matches[1] }
+                $sig = if (((Get-NetshLines 'wlan show interfaces') -join "`n") -match 'Signal\s*:\s*(\d+)\s*%') { [int]$Matches[1] }
                 $causes += "connexion en Wi-Fi$(if ($sig) { " (signal $sig %)" })$(if ($sig -and $sig -lt 60) { ' trop faible' })"
             }
             $classKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
-            foreach ($a in Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object Status -eq 'Up') {
+            foreach ($a in Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -notmatch 'loopback|npcap' }) {
                 $k = Get-ChildItem $classKey -ErrorAction SilentlyContinue | Where-Object { (Get-ItemProperty $_.PSPath -Name NetCfgInstanceId -ErrorAction SilentlyContinue).NetCfgInstanceId -eq $a.InterfaceGuid } | Select-Object -First 1
                 if ($k -and (([int](Get-ItemProperty $k.PSPath -ErrorAction SilentlyContinue).PnPCapabilities) -band 0x18) -ne 0x18) { $causes += "Windows peut éteindre la carte $($a.Name) pour économiser l'énergie"; $fix = 'NetPower' }
             }
@@ -11310,7 +11364,10 @@ function ConvertTo-CrashRows($Events, [int]$Days = 30, [int]$Max = 4, [int]$Min 
         $mods = @($err | ForEach-Object { [pscustomobject]@{ Name = "$($_.Properties[3].Value)"; Path = "$($_.Properties[11].Value)" } } | Where-Object { $_.Name -and $_.Name -ne 'unknown' } | Group-Object Name | Sort-Object Count -Descending)
         $cf = Get-CrashFix $g.Name "$appPath" $(if ($mods.Count) { "$($mods[0].Group[0].Path)" })
         $detail = '{0} fois{1}, dernier le {2:dd/MM à HH:mm}{3}' -f $g.Count, $(if ($hang) { " dont $hang blocage(s)" }), $last, $(if ($mods.Count) { " · module fautif : $($mods[0].Name)" })
-        $r = New-DiagRow "Plantages de $($g.Name) · $Days jours" $(if ($g.Count -ge 10) { 'err' } else { 'warn' }) $detail $cf.Fix ('crash-' + (ConvertTo-DiagSlug $g.Name))
+        # Plus rien depuis une semaine : à surveiller, plus une panne en cours.
+        $quiet = [int][math]::Floor(((Get-Date) - $last).TotalDays)
+        if ($quiet -ge 7) { $detail += " · plus aucun depuis $quiet jours" }
+        $r = New-DiagRow "Plantages de $($g.Name) · $Days jours" $(if ($g.Count -ge 10 -and $quiet -lt 7) { 'err' } else { 'warn' }) $detail $cf.Fix ('crash-' + (ConvertTo-DiagSlug $g.Name))
         $r | Add-Member NoteProperty Solution $cf.Text
         $r | Add-Member NoteProperty LastCrash $last
         if ($cf.Arg) { $r | Add-Member NoteProperty FixArg "$($cf.Arg)" }
@@ -11329,7 +11386,8 @@ function ConvertTo-ReliabilityRows($Records, [int]$Days = 30, [int]$Max = 6) {
         $hang = @($g.Group | Where-Object SourceName -eq 'Application Hang').Count
         $path = @($g.Group | ForEach-Object { [regex]::Match("$($_.Message)", '[A-Za-z]:\\[^\r\n"]+?\.exe').Value } | Where-Object { $_ })[0]
         $a = Get-CrashFix $g.Name "$path" ''
-        $r = New-DiagRow "Plantages de $($g.Name) · $Days jours" $(if ($g.Count -ge 5) { 'err' } else { 'warn' }) ("{0} fois{1}, dernier le {2:dd/MM à HH:mm}" -f $g.Count, $(if ($hang) { " dont $hang blocage(s)" }), $last) $a.Fix ('rel-' + (ConvertTo-DiagSlug $g.Name))
+        $quiet = [int][math]::Floor(((Get-Date) - $last).TotalDays)
+        $r = New-DiagRow "Plantages de $($g.Name) · $Days jours" $(if ($g.Count -ge 5 -and $quiet -lt 7) { 'err' } else { 'warn' }) ("{0} fois{1}, dernier le {2:dd/MM à HH:mm}{3}" -f $g.Count, $(if ($hang) { " dont $hang blocage(s)" }), $last, $(if ($quiet -ge 7) { " · plus aucun depuis $quiet jours" })) $a.Fix ('rel-' + (ConvertTo-DiagSlug $g.Name))
         $r | Add-Member NoteProperty Solution $a.Text
         $r | Add-Member NoteProperty LastCrash $last
         if ($a.Arg) { $r | Add-Member NoteProperty FixArg "$($a.Arg)" }
@@ -11392,7 +11450,7 @@ function Get-RestoreState($Points, [datetime]$Now = (Get-Date), [int]$MaxDays = 
     $list = @($Points | Where-Object { $_ })
     if (-not $list.Count) { return @{ State = 'warn'; Detail = 'Aucun point de restauration : impossible de revenir en arrière après une mise à jour ou un pilote raté' } }
     $last = ($list | Sort-Object -Descending | Select-Object -First 1)
-    $days = [int]($Now - $last).TotalDays
+    $days = ($Now.Date - $last.Date).Days
     if ($days -gt $MaxDays) { return @{ State = 'warn'; Detail = ('Dernier point de restauration le {0:dd/MM/yyyy}, il y a {1} jours' -f $last, $days) } }
     @{ State = 'ok'; Detail = ('{0} point(s), dernier le {1:dd/MM/yyyy}' -f $list.Count, $last) }
 }
@@ -11873,7 +11931,7 @@ function Get-HardwareAdvice($Row) {
     @($HardwareAdvice | Where-Object { $all -match $_.Match } | Select-Object -First 1)[0]
 }
 function Get-PosteSerial {
-    if ($null -eq $script:PosteSerial) { $script:PosteSerial = try { "$((Get-CimInstance Win32_BIOS -ErrorAction Stop).SerialNumber)".Trim() } catch { '' } }
+    if ($null -eq $script:PosteSerial) { $script:PosteSerial = try { "$((Get-CimInstance Win32_BIOS -ErrorAction Stop).SerialNumber)".Trim() -replace '(?i)^\s*(to be filled.*|default string|system serial number|not (specified|available|applicable)|none|n/?a|0+)\s*$', '' } catch { '' } }
     $script:PosteSerial
 }
 function Get-HardwareAdviceText($Row, $Advice, [string]$Model, [string]$Serial) {
@@ -13254,51 +13312,6 @@ function Invoke-DiagSymptom([int]$Index) {
     $ContentScroll.ScrollToTop()
 }
 
-# Corrections sûres des points trouvés : une seule fenêtre administrateur pour toutes, puis nouvelle analyse des thèmes concernés.
-function Invoke-DiagSafeFixes {
-    if ((Test-AuditBlocked 'la correction des points sûrs') -or (Test-RunBusy)) { return }
-    $todo = @(@(foreach ($k in @($script:DiagResults.Keys)) { foreach ($r in $script:DiagResults[$k].Rows) {
-        if ($r.Fix -and $r.State -ne 'ok' -and $DiagFixes.Contains($r.Fix) -and $DiagFixes[$r.Fix].Safe) { [pscustomobject]@{ Fix = $r.Fix; Theme = $k } } } }) | Sort-Object Fix -Unique)
-    if (-not $todo.Count) { Show-Toast 'Aucune correction sûre à appliquer' 'info'; return }
-    $list = ($todo | ForEach-Object { "•  $($DiagFixes[$_.Fix].Label)" }) -join "`n"
-    if ((Show-XMessage "Corrections à appliquer :`n`n$list`n`nContinuer ?" 'XPhare · Corriger les points sûrs' 'YesNo' 'Question') -ne 'Yes') { return }
-    Write-Log "Diagnostic · corrections sûres : $(($todo | ForEach-Object { $DiagFixes[$_.Fix].Label }) -join ', ')"
-    Invoke-QueuedAction "Corriger les points sûrs · $($todo.Count)" { param($todo) Invoke-DiagSafeFixesNow $todo } $todo
-}
-function Invoke-DiagSafeFixesNow($todo) {
-    $todo = @($todo)
-    $admin = @($todo | Where-Object { $DiagFixes[$_.Fix].Admin })
-    $adminFailed = @()
-    if ($admin.Count) {
-        # Corrections qui touchent des réglages relevés avant (annulables) : relevé fait dans la même fenêtre administrateur.
-        $protResult = Get-ResultFile 'Protection'
-        $prot = @($admin | ForEach-Object { $p = Get-FixProtection $_.Fix; if ($p) { New-ProtectionScript $_.Fix $DiagFixes[$_.Fix].Label $_.Theme $p $protResult } })
-        $body = (($prot + @("`$failed = @()")) -join "`r`n") + "`r`n" + (($admin | ForEach-Object { "try { $(ConvertTo-InlineFix $DiagFixes[$_.Fix].Admin) } catch { `$failed += $(ConvertTo-PsLiteral $DiagFixes[$_.Fix].Label) }" }) -join "`r`n") +
-                "`r`nif (`$failed.Count) { throw (`$failed -join ' ¦ ') }"
-        if ((Invoke-Elevated $body -Plan 'Corrections administrateur') -ne 0) {
-            $labels = @($admin | ForEach-Object { $DiagFixes[$_.Fix].Label })
-            # Séparateur « ¦ » : un libellé de correction peut contenir une virgule.
-            $adminFailed = @("$script:ElevatedError" -split ' ¦ ' | ForEach-Object { $_.Trim() } | Where-Object { $labels -contains $_ })
-            # Échec avant les corrections (relevé, lancement) : aucune n'est comptée comme faite.
-            if (-not $adminFailed.Count) { $adminFailed = $labels }
-        }
-        if ($prot.Count) { Write-ProtectionResult 'Corriger les points sûrs' @(Read-ResultFile $protResult) }
-    }
-    foreach ($x in $todo) {
-        $f = $DiagFixes[$x.Fix]
-        $ok = $true
-        if ($f.User) { try { & $f.User | Out-Null } catch { $ok = $false; Write-Log "  ERREUR - $($f.Label) : $($_.Exception.Message)" 'ERROR' } }
-        elseif ($adminFailed -contains $f.Label) { $ok = $false }
-        Add-JournalEntry ([pscustomobject]@{ Type = 'Diagnostic'; Name = $f.Label }) $(if ($ok) { 'Fait' } else { 'Échec' }) (-not $ok)
-    }
-    # Tous les thèmes qui signalaient une de ces corrections sont relus (une correction peut venir de plusieurs thèmes).
-    $fixes = @($todo | ForEach-Object Fix)
-    $themes = @($script:DiagResults.Keys | Where-Object { $th = $_; @($script:DiagResults[$th].Rows | Where-Object { $fixes -contains $_.Fix }).Count })
-    foreach ($k in @(@($themes) + @($todo | ForEach-Object Theme) | Sort-Object -Unique)) { if ($DiagThemes.Contains($k)) { Invoke-DiagTheme $k } }
-    if ($adminFailed.Count) { throw "corrections appliquées, sauf : $($adminFailed -join ', ')" }
-    "$($todo.Count) correction(s) appliquée(s)"
-}
-
 # Nettoyage choisi parmi les éléments sans risque de Get-DiskItems. Renvoie la place libérée.
 # Programmes lancés à l'ouverture de session, avec leur état dans le Gestionnaire des tâches (clés StartupApproved :
 # premier octet 02 = activé, 03 = désactivé). Désactiver ainsi est réversible et ne supprime rien. Outil lancé avec un
@@ -13796,7 +13809,8 @@ function Start-NetMonitor($Targets, [int]$Minutes, [bool]$UntilStop, $Options, $
     foreach ($code in @($NetMonEngine) + @(if ($Options.Lan) { $NetLanEngine })) {
         $rs = [runspacefactory]::CreateRunspace(); $rs.Open()
         $rs.SessionStateProxy.SetVariable('Shared', $sh)
-        $ps = [powershell]::Create(); $ps.Runspace = $rs; [void]$ps.AddScript("$code")
+        $ps = [powershell]::Create(); $ps.Runspace = $rs; # Fonction commune recopiée : ce moteur tourne dans un espace vide.
+        [void]$ps.AddScript("function Get-NetshLines {`n${function:Get-NetshLines}`n}`n$code")
         $engines += @{ PS = $ps; RS = $rs; H = $ps.BeginInvoke() }
     }
     $dlg = New-Xaml @"
@@ -14107,11 +14121,12 @@ $NetMonEngine = {
             if ($S.Wireless -and $now -ge $nextWifi) {
                 $nextWifi = $now.AddSeconds(30)
                 try {
-                    $txt = @(& netsh.exe wlan show interfaces)
+                    $txt = @(Get-NetshLines 'wlan show interfaces')
                     $w = @{ T = $now; Signal = $null; Bssid = $null; Channel = $null; Rate = $null; Ssid = $null }
                     foreach ($l in $txt) {
                         if ($l -match '^\s*Signal\s*:\s*(\d+)\s*%') { $w.Signal = [int]$Matches[1] }
-                        elseif ($l -match '^\s*BSSID\s*:\s*([0-9a-fA-F:]{17})') { $w.Bssid = $Matches[1].ToLower() }
+                        # « BSSID », « AP BSSID » (24H2) ou « Point d'accès… » (26H2) : seule autre adresse que celle de la carte.
+                        elseif ($l -notmatch '^\s*(Adresse physique|Physical address)' -and $l -match ':\s*([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})\s*$') { $w.Bssid = $Matches[1].ToLower() }
                         elseif ($l -match '^\s*(Canal|Channel)\s*:\s*(\d+)') { $w.Channel = [int]$Matches[2] }
                         elseif ($l -match '^\s*SSID\s*:\s*(.+)$') { $w.Ssid = $Matches[1].Trim() }
                         elseif ($l -match '(réception|Receive rate)[^:]*:\s*([\d.,]+)') { $w.Rate = $Matches[2] }
@@ -18968,7 +18983,8 @@ function Add-TrendHints([string]$Theme, $Rows) {
     $hist = @(Get-DiagHistoryRows)
     if (-not $hist.Count) { return }
     $now = Get-Date
-    foreach ($r in $Rows | Where-Object { $_.State -ne 'ok' }) {
+    # Point illisible sans droits administrateur : pas un défaut, donc pas de « en défaut depuis ».
+    foreach ($r in $Rows | Where-Object { $_.State -ne 'ok' -and $_.Detail -notmatch 'en administrateur seulement' }) {
         $t = Measure-LabelTrend $hist $Theme $r.Label $now
         if ($t.Streak -ge 2) { $r.Detail += ' · en défaut depuis la visite du {0:dd/MM/yyyy} ({1} visites de suite)' -f $t.Since, $t.Streak }
         elseif ($t.Bad -ge 2) { $r.Detail += " · revient : en défaut à $($t.Bad) des $($t.Visits) dernières visites" }
@@ -20255,12 +20271,12 @@ function Get-PosteInventory([bool]$WithUpdates) {
     }
     [pscustomobject]@{
         Date = (Get-Date).ToString('s'); Pc = $env:COMPUTERNAME; Maker = "$($cs.Manufacturer)".Trim(); Model = "$($cs.Model)".Trim()
-        Serial = "$($bios.SerialNumber)".Trim(); Bios = "$($bios.SMBIOSBIOSVersion)"; BiosDate = $(if ($bios.ReleaseDate) { $bios.ReleaseDate.ToString('dd/MM/yyyy') })
+        Serial = "$($bios.SerialNumber)".Trim() -replace '(?i)^\s*(to be filled.*|default string|system serial number|not (specified|available|applicable)|none|n/?a|0+)\s*$', ''; Bios = "$($bios.SMBIOSBIOSVersion)"; BiosDate = $(if ($bios.ReleaseDate) { $bios.ReleaseDate.ToString('dd/MM/yyyy') })
         Cpu = "$(@(Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue)[0].Name)".Trim(); RamGb = [Math]::Round($cs.TotalPhysicalMemory / 1GB, 1)
         Os = "$($os.Caption) $($os.Version)"; OsInstalled = $(if ($os.InstallDate) { $os.InstallDate.ToString('dd/MM/yyyy') })
         Disks = @(Get-CimInstance Win32_DiskDrive -ErrorAction SilentlyContinue | ForEach-Object { '{0} ({1:N0} Go)' -f "$($_.Model)".Trim(), ($_.Size / 1GB) })
         Gpu = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name)".Trim() })
-        Nics = @(Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled = True' -ErrorAction SilentlyContinue | ForEach-Object { '{0} · {1} · {2}' -f "$($_.Description)".Trim(), $_.MACAddress, (@($_.IPAddress) -join ', ') })
+        Nics = @(Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled = True' -ErrorAction SilentlyContinue | Where-Object { $_.Description -notmatch 'loopback|npcap' } | ForEach-Object { '{0} · {1} · {2}' -f "$($_.Description)".Trim(), $_.MACAddress, (@($_.IPAddress) -join ', ') })
         Apps = $apps; Updates = $updates
     }
 }
@@ -20268,8 +20284,8 @@ function Get-PosteInventory([bool]$WithUpdates) {
 function ConvertTo-InventoryHtml($Inv) {
     $h = { param($s) [Net.WebUtility]::HtmlEncode("$s") }
     $warranty = Get-WarrantyUrl $Inv.Maker $Inv.Serial
-    $rows = [ordered]@{ 'Fabricant et modèle' = "$($Inv.Maker) $($Inv.Model)"; 'N° de série' = $Inv.Serial; 'BIOS' = "$($Inv.Bios) du $($Inv.BiosDate)"
-                        'Processeur' = $Inv.Cpu; 'Mémoire' = "$($Inv.RamGb) Go"; 'Disques' = ($Inv.Disks -join ' · '); 'Carte graphique' = ($Inv.Gpu -join ' · ')
+    $rows = [ordered]@{ 'Fabricant et modèle' = "$($Inv.Maker) $($Inv.Model)"; 'N° de série' = $(if ($Inv.Serial) { $Inv.Serial } else { 'non renseigné' }); 'BIOS' = "$($Inv.Bios) du $($Inv.BiosDate)"
+                        'Processeur' = $Inv.Cpu; 'Mémoire' = ('{0:0.#} Go' -f $Inv.RamGb); 'Disques' = ($Inv.Disks -join ' · '); 'Carte graphique' = ($Inv.Gpu -join ' · ')
                         'Windows' = "$($Inv.Os) (installé le $($Inv.OsInstalled))"; 'Réseau' = ($Inv.Nics -join ' / ') }
     $sb = New-Object Text.StringBuilder
     [void]$sb.Append("<!DOCTYPE html><html lang=`"fr`"><head><meta charset=`"utf-8`"><title>Inventaire · $(& $h $Inv.Pc)</title><style>body{font-family:Segoe UI,Arial,sans-serif;color:#1d1d22;margin:32px auto;max-width:980px;padding:0 20px} h1{font-size:24px} h2{font-size:15px;text-transform:uppercase;color:#0067C0;border-bottom:2px solid #0067C0;padding-bottom:4px;margin-top:26px} table{border-collapse:collapse;width:100%;font-size:13px} td,th{border-bottom:1px solid #eee;padding:5px 8px;text-align:left;vertical-align:top} th{background:#f6f6f8} .meta{color:#666;font-size:13px} .up{color:#8a5d00;font-weight:600}</style></head><body>")
@@ -20518,6 +20534,8 @@ function ConvertTo-TimeSavedHtml($Balance) {
 
 # --- Explications en langage clair (page pour le client) ---------------------------------------------------------
 $PlainExplanations = @(
+    @{ Match = 'place libre'; Text = 'Le disque se remplit vite : sans ménage, il sera bientôt plein.' }
+    @{ Match = 'configuration du pare-feu illisible'; Text = 'Le pare-feu n''a pas pu relire ses réglages à un moment : le plus souvent sans conséquence, à surveiller.' }
     @{ Match = 'installation qui échoue|échoue et se relance'; Text = 'Un logiciel n''arrive pas à s''installer ou à se mettre à jour et réessaie en boucle : il faut le réparer ou le désinstaller.' }
     @{ Match = 'smb ?v?1|protocole smb'; Text = 'Un ancien protocole de partage de fichiers, utilisé par certains virus, est encore actif.' }
     @{ Match = 'arrêts? brutaux|bouton marche|redémarré par|arrêt inattendu|coupure de courant'; Text = 'L''ordinateur s''est éteint ou a redémarré sans passer par l''arrêt normal : risque de fichiers abîmés.' }
@@ -20958,7 +20976,7 @@ function Get-ClientVerdict([int]$Score) {
 
 # Conseils : quelques bons réflexes, plus un conseil par problème restant reconnu (mots du libellé ou du détail).
 $HandoverAdviceRules = @(
-    @{ Match = 'espace (libre|disque)|disque (presque )?plein|se remplit|stockage'; Text = 'Votre disque se remplit : videz la Corbeille et le dossier Téléchargements de temps en temps.' }
+    @{ Match = 'espace (libre|disque)|place libre|disque (presque )?plein|se remplit|stockage'; Text = 'Votre disque se remplit : videz la Corbeille et le dossier Téléchargements de temps en temps.' }
     @{ Match = 'batterie'; Text = 'La batterie a perdu de sa capacité : prévoyez son remplacement si l''autonomie devient gênante.' }
     @{ Match = 'sauvegarde|backup|historique des fichiers'; Text = 'Vérifiez que vos fichiers importants sont sauvegardés (clé, disque externe ou OneDrive).' }
     @{ Match = 'mise.? à jour|windows update|correctif'; Text = 'Laissez Windows installer ses mises à jour et redémarrez quand il le demande.' }
@@ -21000,6 +21018,7 @@ h1{font-size:28px;margin:4px 0} h2{font-size:17px;color:#0067C0;margin:28px 0 8p
     if ($ba) { [void]$sb.Append("<h2>Avant / après notre passage</h2>$ba") }
     [void]$sb.Append('<h2>Ce que nous avons fait</h2>')
     if ($done.Count) { [void]$sb.Append('<ul>' + (($done | Select-Object -First 25 | ForEach-Object { "<li>$(& $h $_)</li>" }) -join '') + '</ul>') }
+    elseif ($left.Count) { [void]$sb.Append('<p>Nous avons contrôlé votre ordinateur. Aucune réparation n''a encore été faite : les points à traiter sont ci-dessous.</p>') }
     else { [void]$sb.Append('<p>Nous avons contrôlé votre ordinateur : aucune réparation n''a été nécessaire.</p>') }
     [void]$sb.Append('<h2>Ce qu''il reste à prévoir</h2>')
     if ($left.Count) {
@@ -21316,7 +21335,6 @@ function Find-ShareToolUpdate {
 }
 
 # Fichier de remplacement acceptable : UTF-8 avec BOM (sinon PowerShell 5.1 lit mal les accents) et sans erreur de syntaxe.
-function Test-ToolFileValid([string]$Path) { Test-ToolBytesValid ([IO.File]::ReadAllBytes($Path)) }
 function Test-ToolBytesValid([byte[]]$b) {
     if ($b.Length -lt 3 -or $b[0] -ne 0xEF -or $b[1] -ne 0xBB -or $b[2] -ne 0xBF) { return 'fichier sans BOM UTF-8' }
     $err = $null; $tok = $null
@@ -21517,7 +21535,7 @@ function Update-ToolFromOnline($Manifest) {
         Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
         $why = Test-ToolUpdateBytes $bytes $Manifest.Sha256 $Manifest.Version
         if ($why) { throw "version $($Manifest.Version) refusée : $why" }
-        Install-ToolBytes $bytes "version $($Manifest.Version) signée, téléchargée depuis $($Manifest.Url)"
+        Install-ToolBytes $bytes "version $($Manifest.Version)$(if ($UpdatePublicKey) { ' signée' }), téléchargée depuis $($Manifest.Url)"
     }
     catch {
         Write-Log "Mise à jour en ligne impossible : $($_.Exception.Message)" 'ERROR'
@@ -21772,7 +21790,7 @@ function Get-PosteMemoryLines($Mem) {
     if ($Mem.Client -and $Mem.ClientVisits) { & $add "Chez $($Mem.Client)" "$($Mem.ClientVisits) intervention(s) sur $($Mem.ClientPostes) poste(s)" 'info' }
     foreach ($r in $Mem.Recurring | Select-Object -First 5) {
         $where = if ($r.Scope -eq 'poste') { 'sur ce poste' } else { 'chez ce client' }
-        $every = if ($r.EveryDays -gt 0) { ", environ tous les $($r.EveryDays) jours" } else { '' }
+        $every = if ($r.EveryDays -eq 1) { ', environ chaque jour' } elseif ($r.EveryDays -gt 1) { ", environ tous les $($r.EveryDays) jours" } else { '' }
         & $add "Revient souvent : $($r.Text)" "$($r.Count) fois $where en $RecurringDays jours$every : chercher la cause" 'warn'
     }
     @($lines)
@@ -22180,7 +22198,7 @@ function Get-SecurityAuditChecks {
     } catch { & $add 'os' 'MaJ' 'Version de Windows suivie par Microsoft' 'na' $_.Exception.Message '' 1 }
     try {
         $last = @(Get-HotFix -ErrorAction Stop | Where-Object InstalledOn | Sort-Object InstalledOn -Descending)[0]
-        $days = if ($last) { [int]((Get-Date) - $last.InstalledOn).TotalDays } else { 9999 }
+        $days = if ($last) { ((Get-Date).Date - $last.InstalledOn.Date).Days } else { 9999 }
         & $add 'updates' 'MaJ' 'Mises à jour de Windows récentes' $(if ($days -le $AuditUpdateMaxDays) { 'ok' } elseif ($days -le 90) { 'warn' } else { 'err' }) $(if ($last) { "Dernière installée il y a $days jour(s) ($($last.HotFixID))" } else { 'Aucune mise à jour trouvée' }) 'Laisser Windows Update installer les correctifs chaque mois et redémarrer.' 1
     } catch { & $add 'updates' 'MaJ' 'Mises à jour de Windows récentes' 'na' $_.Exception.Message '' 1 }
 
@@ -24528,14 +24546,14 @@ function Get-ServerOverview {
 function Get-OverviewSystemCards([switch]$Server) {
     $support = Get-WindowsSupportEnd
     if ($support.End) {
-        $left = [int]($support.End - (Get-Date)).TotalDays
+        $left = ($support.End.Date - (Get-Date).Date).Days
         $detail = if ($left -lt 0) { 'plus de mises à jour de sécurité depuis le {0:dd/MM/yyyy}' -f $support.End } else { 'supportée jusqu''au {0:dd/MM/yyyy}' -f $support.End }
         New-OverviewCard 'SÉCURITÉ' 'WINDOWS' $support.Label $detail $(if ($left -lt 0) { 'err' } elseif ($left -lt 90) { 'warn' } else { 'ok' })
     }
     else { New-OverviewCard 'SÉCURITÉ' 'WINDOWS' $support.Label 'date de fin de support inconnue' 'warn' }
     $hf = Get-HotFix -ErrorAction SilentlyContinue | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn -Descending | Select-Object -First 1
     if ($hf) {
-        $d = [int]((Get-Date) - $hf.InstalledOn).TotalDays
+        $d = ((Get-Date).Date - $hf.InstalledOn.Date).Days
         New-OverviewCard 'SÉCURITÉ' 'DERNIÈRE MISE À JOUR' ('il y a {0} j' -f $d) ('{0} le {1:dd/MM/yyyy}' -f $hf.HotFixID, $hf.InstalledOn) $(if ($d -gt 60) { 'err' } elseif ($d -gt 35) { 'warn' } else { 'ok' })
     }
     else { New-OverviewCard 'SÉCURITÉ' 'DERNIÈRE MISE À JOUR' 'Inconnue' 'aucun correctif Windows lisible' 'warn' }
@@ -25440,11 +25458,11 @@ $MainXamlText = @'
           <Border Style="{StaticResource XPanel}" Margin="0,0,0,12" Padding="14,12,12,8">
             <StackPanel>
               <Grid Name="PosteHeader" Background="Transparent" Cursor="Hand" ToolTip="Afficher / masquer les infos du poste">
-                <StackPanel Orientation="Horizontal">
+                <DockPanel Margin="0,0,18,0">
                   <TextBlock Text="&#xE7F8;" FontFamily="{StaticResource Icons}" FontSize="12" Foreground="#0067C0" VerticalAlignment="Center" Margin="0,0,8,0"/>
                   <TextBlock Name="PosteLabel" Text="POSTE" FontFamily="Consolas" FontSize="10" FontWeight="Bold" Foreground="#0067C0" VerticalAlignment="Center"/>
-                  <TextBlock Name="PosteSummary" FontFamily="Consolas" FontSize="10" Foreground="#8A8A94" Margin="10,0,0,0" VerticalAlignment="Center"/>
-                </StackPanel>
+                  <TextBlock Name="PosteSummary" FontFamily="Consolas" FontSize="10" Foreground="#8A8A94" Margin="10,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
                 <TextBlock Name="PosteChevron" Text="&#xE70E;" FontFamily="{StaticResource Icons}" FontSize="10" Foreground="#7A7A84" HorizontalAlignment="Right" VerticalAlignment="Center"/>
               </Grid>
               <StackPanel Name="InfoPanel" Margin="0,10,0,0"/>

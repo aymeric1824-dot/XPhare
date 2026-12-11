@@ -180,14 +180,14 @@ function Get-PosteChecks($LastRun) {
     # Correctifs du système (cumulatives, sécurité, .NET) : les signatures Defender, quotidiennes, ne comptent pas.
     $last = Get-HotFix -ErrorAction SilentlyContinue | Where-Object InstalledOn | Sort-Object InstalledOn -Descending | Select-Object -First 1
     if ($last) {
-        $days = [int]((Get-Date) - $last.InstalledOn).TotalDays
+        $days = ((Get-Date).Date - $last.InstalledOn.Date).Days
         & $add 'Mises à jour Windows' $(if ($days -gt 60) { 'err' } elseif ($days -gt 35) { 'warn' } else { 'ok' }) ('Dernier correctif {0} installé le {1:dd/MM/yyyy} (il y a {2} jour(s))' -f $last.HotFixID, $last.InstalledOn, $days) 'lancer « Installer les mises à jour Windows » ; si elles échouent encore, Diagnostic › Réinitialiser Windows Update' 'WuOpen'
     }
     else { & $add 'Mises à jour Windows' 'err' 'Aucun correctif Windows installé' 'lancer « Installer les mises à jour Windows »' 'WuOpen' }
 
     $support = Get-WindowsSupportEnd
     if ($support.End) {
-        $left = [int]($support.End - (Get-Date)).TotalDays
+        $left = ($support.End.Date - (Get-Date).Date).Days
         $state = if ($left -lt 0) { 'err' } elseif ($left -lt 90) { 'warn' } else { 'ok' }
         $detail = if ($left -lt 0) { '{0} : plus de mises à jour de sécurité depuis le {1:dd/MM/yyyy}' -f $support.Label, $support.End }
                   else { '{0} : supportée jusqu''au {1:dd/MM/yyyy}' -f $support.Label, $support.End }

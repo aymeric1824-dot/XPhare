@@ -43,7 +43,7 @@ function Get-SecurityAuditChecks {
     } catch { & $add 'os' 'MaJ' 'Version de Windows suivie par Microsoft' 'na' $_.Exception.Message '' 1 }
     try {
         $last = @(Get-HotFix -ErrorAction Stop | Where-Object InstalledOn | Sort-Object InstalledOn -Descending)[0]
-        $days = if ($last) { [int]((Get-Date) - $last.InstalledOn).TotalDays } else { 9999 }
+        $days = if ($last) { ((Get-Date).Date - $last.InstalledOn.Date).Days } else { 9999 }
         & $add 'updates' 'MaJ' 'Mises à jour de Windows récentes' $(if ($days -le $AuditUpdateMaxDays) { 'ok' } elseif ($days -le 90) { 'warn' } else { 'err' }) $(if ($last) { "Dernière installée il y a $days jour(s) ($($last.HotFixID))" } else { 'Aucune mise à jour trouvée' }) 'Laisser Windows Update installer les correctifs chaque mois et redémarrer.' 1
     } catch { & $add 'updates' 'MaJ' 'Mises à jour de Windows récentes' 'na' $_.Exception.Message '' 1 }
 

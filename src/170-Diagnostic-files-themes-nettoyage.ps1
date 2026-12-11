@@ -271,51 +271,6 @@ function Invoke-DiagSymptom([int]$Index) {
     $ContentScroll.ScrollToTop()
 }
 
-# Corrections sûres des points trouvés : une seule fenêtre administrateur pour toutes, puis nouvelle analyse des thèmes concernés.
-function Invoke-DiagSafeFixes {
-    if ((Test-AuditBlocked 'la correction des points sûrs') -or (Test-RunBusy)) { return }
-    $todo = @(@(foreach ($k in @($script:DiagResults.Keys)) { foreach ($r in $script:DiagResults[$k].Rows) {
-        if ($r.Fix -and $r.State -ne 'ok' -and $DiagFixes.Contains($r.Fix) -and $DiagFixes[$r.Fix].Safe) { [pscustomobject]@{ Fix = $r.Fix; Theme = $k } } } }) | Sort-Object Fix -Unique)
-    if (-not $todo.Count) { Show-Toast 'Aucune correction sûre à appliquer' 'info'; return }
-    $list = ($todo | ForEach-Object { "•  $($DiagFixes[$_.Fix].Label)" }) -join "`n"
-    if ((Show-XMessage "Corrections à appliquer :`n`n$list`n`nContinuer ?" 'XPhare · Corriger les points sûrs' 'YesNo' 'Question') -ne 'Yes') { return }
-    Write-Log "Diagnostic · corrections sûres : $(($todo | ForEach-Object { $DiagFixes[$_.Fix].Label }) -join ', ')"
-    Invoke-QueuedAction "Corriger les points sûrs · $($todo.Count)" { param($todo) Invoke-DiagSafeFixesNow $todo } $todo
-}
-function Invoke-DiagSafeFixesNow($todo) {
-    $todo = @($todo)
-    $admin = @($todo | Where-Object { $DiagFixes[$_.Fix].Admin })
-    $adminFailed = @()
-    if ($admin.Count) {
-        # Corrections qui touchent des réglages relevés avant (annulables) : relevé fait dans la même fenêtre administrateur.
-        $protResult = Get-ResultFile 'Protection'
-        $prot = @($admin | ForEach-Object { $p = Get-FixProtection $_.Fix; if ($p) { New-ProtectionScript $_.Fix $DiagFixes[$_.Fix].Label $_.Theme $p $protResult } })
-        $body = (($prot + @("`$failed = @()")) -join "`r`n") + "`r`n" + (($admin | ForEach-Object { "try { $(ConvertTo-InlineFix $DiagFixes[$_.Fix].Admin) } catch { `$failed += $(ConvertTo-PsLiteral $DiagFixes[$_.Fix].Label) }" }) -join "`r`n") +
-                "`r`nif (`$failed.Count) { throw (`$failed -join ' ¦ ') }"
-        if ((Invoke-Elevated $body -Plan 'Corrections administrateur') -ne 0) {
-            $labels = @($admin | ForEach-Object { $DiagFixes[$_.Fix].Label })
-            # Séparateur « ¦ » : un libellé de correction peut contenir une virgule.
-            $adminFailed = @("$script:ElevatedError" -split ' ¦ ' | ForEach-Object { $_.Trim() } | Where-Object { $labels -contains $_ })
-            # Échec avant les corrections (relevé, lancement) : aucune n'est comptée comme faite.
-            if (-not $adminFailed.Count) { $adminFailed = $labels }
-        }
-        if ($prot.Count) { Write-ProtectionResult 'Corriger les points sûrs' @(Read-ResultFile $protResult) }
-    }
-    foreach ($x in $todo) {
-        $f = $DiagFixes[$x.Fix]
-        $ok = $true
-        if ($f.User) { try { & $f.User | Out-Null } catch { $ok = $false; Write-Log "  ERREUR - $($f.Label) : $($_.Exception.Message)" 'ERROR' } }
-        elseif ($adminFailed -contains $f.Label) { $ok = $false }
-        Add-JournalEntry ([pscustomobject]@{ Type = 'Diagnostic'; Name = $f.Label }) $(if ($ok) { 'Fait' } else { 'Échec' }) (-not $ok)
-    }
-    # Tous les thèmes qui signalaient une de ces corrections sont relus (une correction peut venir de plusieurs thèmes).
-    $fixes = @($todo | ForEach-Object Fix)
-    $themes = @($script:DiagResults.Keys | Where-Object { $th = $_; @($script:DiagResults[$th].Rows | Where-Object { $fixes -contains $_.Fix }).Count })
-    foreach ($k in @(@($themes) + @($todo | ForEach-Object Theme) | Sort-Object -Unique)) { if ($DiagThemes.Contains($k)) { Invoke-DiagTheme $k } }
-    if ($adminFailed.Count) { throw "corrections appliquées, sauf : $($adminFailed -join ', ')" }
-    "$($todo.Count) correction(s) appliquée(s)"
-}
-
 # Nettoyage choisi parmi les éléments sans risque de Get-DiskItems. Renvoie la place libérée.
 # Programmes lancés à l'ouverture de session, avec leur état dans le Gestionnaire des tâches (clés StartupApproved :
 # premier octet 02 = activé, 03 = désactivé). Désactiver ainsi est réversible et ne supprime rien. Outil lancé avec un

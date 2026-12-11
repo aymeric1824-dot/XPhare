@@ -144,7 +144,7 @@ function Update-ToolFromOnline($Manifest) {
         Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
         $why = Test-ToolUpdateBytes $bytes $Manifest.Sha256 $Manifest.Version
         if ($why) { throw "version $($Manifest.Version) refusée : $why" }
-        Install-ToolBytes $bytes "version $($Manifest.Version) signée, téléchargée depuis $($Manifest.Url)"
+        Install-ToolBytes $bytes "version $($Manifest.Version)$(if ($UpdatePublicKey) { ' signée' }), téléchargée depuis $($Manifest.Url)"
     }
     catch {
         Write-Log "Mise à jour en ligne impossible : $($_.Exception.Message)" 'ERROR'

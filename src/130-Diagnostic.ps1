@@ -24,14 +24,42 @@ function Get-DiagEvents([string]$Log, [string[]]$Provider, [int[]]$Id, [int]$Day
 }
 
 # Port TCP joignable dans le délai (nom ou adresse).
-function Test-TcpPort([string]$HostName, [int]$Port, [int]$TimeoutMs = 1500) {
-    $c = New-Object Net.Sockets.TcpClient
+# Serveur joignable sur ce port. Le nom est cherché à part : sans DNS (box, NAS), Windows met 2 à 3 s à le trouver, et
+# l'essai de connexion échouait alors que le serveur répondait (« lecteurs réseau injoignables » à tort).
+function Test-TcpPort([string]$HostName, [int]$Port, [int]$TimeoutMs = 1500, [int]$NameTimeoutMs = 5000) {
+    if (-not $HostName) { return $false }
+    $ip = $null
+    $list = if ([Net.IPAddress]::TryParse($HostName, [ref]$ip)) { @($ip) }
+            else {
+                try { $d = [Net.Dns]::GetHostAddressesAsync($HostName); if ($d.Wait($NameTimeoutMs)) { @($d.Result | Sort-Object { "$($_.AddressFamily)" -ne 'InterNetwork' } | Select-Object -First 1) } } catch { }
+            }
+    if (-not $list) { return $false }
+    $c = New-Object Net.Sockets.TcpClient (@($list)[0].AddressFamily)
     try {
-        $ar = $c.BeginConnect($HostName, $Port, $null, $null)
+        $ar = $c.BeginConnect(@($list)[0], $Port, $null, $null)
         if ($ar.AsyncWaitHandle.WaitOne($TimeoutMs) -and $c.Connected) { $c.EndConnect($ar); $true } else { $false }
     }
     catch { $false }
     finally { $c.Close() }
+}
+
+# Texte de netsh, lu octet par octet : Windows 11 26H2 l'écrit en UTF-8 (espaces insécables avant les deux-points), les
+# versions plus anciennes dans la page de codes de la console. Lu comme l'un ou l'autre, le signal et le canal étaient vides.
+function Get-NetshLines([string]$Arguments) {
+    $i = New-Object Diagnostics.ProcessStartInfo (Join-Path $env:SystemRoot 'System32\netsh.exe'), $Arguments
+    $i.UseShellExecute = $false; $i.RedirectStandardOutput = $true; $i.CreateNoWindow = $true
+    $p = $null; $m = New-Object IO.MemoryStream
+    try {
+        $p = [Diagnostics.Process]::Start($i)
+        $p.StandardOutput.BaseStream.CopyTo($m)
+        [void]$p.WaitForExit(5000)
+        $b = $m.ToArray()
+        $t = try { (New-Object Text.UTF8Encoding $false, $true).GetString($b) }
+             catch { [Text.Encoding]::GetEncoding([Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage).GetString($b) }
+        $t.Replace([string][char]0xA0, ' ') -split '\r?\n'
+    }
+    catch { }
+    finally { $m.Dispose(); if ($p) { $p.Dispose() } }
 }
 
 # Adresse IPv4 en entier non signé, et réseau d'une adresse pour un préfixe (/24…).
@@ -180,7 +208,7 @@ function Get-DiagCatalog {
     foreach ($c in @($CatalogChecks)) { [void]$rows.Add((Invoke-CatalogCheck $c)) }
     , $rows
 }
-$DiagHelpers = 'Get-DiagEvents', 'Test-TcpPort', 'ConvertTo-IPv4Int', 'Get-IPv4Network', 'ConvertFrom-IPv4Int', 'Get-FolderSize', 'Get-DiskItems',
+$DiagHelpers = 'Get-DiagEvents', 'Test-TcpPort', 'Get-NetshLines', 'ConvertTo-IPv4Int', 'Get-IPv4Network', 'ConvertFrom-IPv4Int', 'Get-FolderSize', 'Get-DiskItems',
                'ConvertTo-DiagSlug', 'New-DiagRow', 'Get-KnownErrorCodes', 'Invoke-CatalogCheck', 'Get-DiagCatalog'
 
 function Get-DiagStability {
@@ -343,7 +371,11 @@ function Get-DiagTimeline {
     $push = { param($t, [string]$Cat, [string]$Text) [void]$ev.Add([pscustomobject]@{ Day = $t.Date; Cat = $Cat; Text = $Text }) }
     $short = { param([string]$s, [int]$n = 60) $s = ($s -replace '\s+', ' ').Trim(); if ($s.Length -gt $n) { $s.Substring(0, $n - 1) + '…' } else { $s } }
     # Changements
-    foreach ($e in Get-DiagEvents 'Application' 'MsiInstaller' 1033, 1034 -Days $days) { & $push $e.TimeCreated $(if ($e.Id -eq 1033) { 'Installé' } else { 'Désinstallé' }) (& $short "$($e.Properties[0].Value)") }
+    foreach ($e in Get-DiagEvents 'Application' 'MsiInstaller' 1033, 1034 -Days $days) {
+        # 4e valeur : code de fin (0, ou 1641 / 3010 : réussi, redémarrage). Autre : rien n'a été installé ni retiré.
+        $done = "$($e.Properties[3].Value)" -in '', '0', '1641', '3010'
+        & $push $e.TimeCreated $(if (-not $done) { '?Installation en échec' } elseif ($e.Id -eq 1033) { 'Installé' } else { 'Désinstallé' }) (& $short "$($e.Properties[0].Value)")
+    }
     foreach ($e in Get-DiagEvents 'System' 'Microsoft-Windows-WindowsUpdateClient' 19 -Days $days) {
         $t = "$($e.Properties[0].Value)"
         # Signatures de Defender (plusieurs fois par jour) : sans intérêt ici.
@@ -370,7 +402,7 @@ function Get-DiagTimeline {
             $name = $c.Name.TrimStart('!', '?')
             $texts = @($c.Group | ForEach-Object Text | Where-Object { $_ })
             # Premier caractère : « ! » grave, « ? » à surveiller (comparé tel quel : avec -like, « ? » serait un joker).
-            if ($c.Name[0] -eq '!') { $state = 'err'; $problems++ } elseif ($c.Name[0] -eq '?') { $problems++; if ($state -eq 'ok' -and ($c.Count -ge 3 -or $name -eq 'Pilote graphique')) { $state = 'warn' } }
+            if ($c.Name[0] -eq '!') { $state = 'err'; $problems++ } elseif ($c.Name[0] -eq '?') { $problems++; if ($state -eq 'ok' -and (($c.Count -ge 3 -and $name -ne 'Installation en échec') -or $name -eq 'Pilote graphique')) { $state = 'warn' } }
             $parts += if ($c.Name -match '^[!?]') {
                 "$name × $($c.Count)$(if ($texts.Count) { ' (' + ((($texts | Group-Object | Sort-Object Count -Descending | Select-Object -First 3 | ForEach-Object { if ($_.Count -gt 1) { "$($_.Name) ×$($_.Count)" } else { $_.Name } })) -join ', ') + ')' })"
             } else { "$name : $((@($texts | Sort-Object -Unique) | Select-Object -First 4) -join ', ')$(if (@($texts | Sort-Object -Unique).Count -gt 4) { " (+$(@($texts | Sort-Object -Unique).Count - 4))" })" }

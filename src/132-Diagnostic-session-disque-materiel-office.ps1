@@ -160,7 +160,7 @@ function Get-DiagHardware {
     $mods = @(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue)
     $slots = (Get-CimInstance Win32_PhysicalMemoryArray -ErrorAction SilentlyContinue | Measure-Object MemoryDevices -Sum).Sum
     if ($mods.Count) {
-        $desc = ($mods | ForEach-Object { '{0} : {1:N0} Go {2} MHz {3}' -f $(if ($_.DeviceLocator) { $_.DeviceLocator } else { $_.BankLabel }), ($_.Capacity / 1GB), $(if ($_.ConfiguredClockSpeed) { $_.ConfiguredClockSpeed } else { $_.Speed }), "$($_.Manufacturer)".Trim() }) -join ' · '
+        $desc = ($mods | ForEach-Object { '{0} : {1:N0} Go {2} MHz {3}' -f $(if ($_.DeviceLocator) { $_.DeviceLocator } else { $_.BankLabel }), ($_.Capacity / 1GB), $(if ($_.ConfiguredClockSpeed) { $_.ConfiguredClockSpeed } else { $_.Speed }), $(if ("$($_.Manufacturer)".Trim() -in "", "Unknown", "Undefined") { "$($_.PartNumber)".Trim() } else { "$($_.Manufacturer)".Trim() }) }) -join ' · '
         $notes = @(); $state = 'ok'
         $soldered = $mods.Count -eq 1 -and $slots -le 1
         if ($mods.Count -eq 1 -and -not $soldered) { $state = 'warn'; $notes += 'une seule barrette : mémoire en simple canal, graphismes et performances réduits · ajouter une barrette identique' }
@@ -329,11 +329,11 @@ function Get-DiagRdp {
             $causes = @(); $fix = $null
             $wifi = Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and ("$($_.PhysicalMediaType)" -match '802\.11|Wireless' -or $_.NdisPhysicalMedium -eq 9) } | Select-Object -First 1
             if ($wifi) {
-                $sig = if (((& netsh.exe wlan show interfaces) -join "`n") -match 'Signal\s*:\s*(\d+)\s*%') { [int]$Matches[1] }
+                $sig = if (((Get-NetshLines 'wlan show interfaces') -join "`n") -match 'Signal\s*:\s*(\d+)\s*%') { [int]$Matches[1] }
                 $causes += "connexion en Wi-Fi$(if ($sig) { " (signal $sig %)" })$(if ($sig -and $sig -lt 60) { ' trop faible' })"
             }
             $classKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
-            foreach ($a in Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object Status -eq 'Up') {
+            foreach ($a in Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -notmatch 'loopback|npcap' }) {
                 $k = Get-ChildItem $classKey -ErrorAction SilentlyContinue | Where-Object { (Get-ItemProperty $_.PSPath -Name NetCfgInstanceId -ErrorAction SilentlyContinue).NetCfgInstanceId -eq $a.InterfaceGuid } | Select-Object -First 1
                 if ($k -and (([int](Get-ItemProperty $k.PSPath -ErrorAction SilentlyContinue).PnPCapabilities) -band 0x18) -ne 0x18) { $causes += "Windows peut éteindre la carte $($a.Name) pour économiser l'énergie"; $fix = 'NetPower' }
             }

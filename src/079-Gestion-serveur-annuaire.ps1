@@ -1,4 +1,4 @@
-#region Gestion du serveur : annuaire (groupes, utilisateurs, ordinateurs)
+﻿#region Gestion du serveur : annuaire (groupes, utilisateurs, ordinateurs)
 # Vue de la section GÉRER (cadre : 439-Interface-gestion-serveur.ps1) ; écritures par Invoke-AdBody (077).
 $AdInactiveDays = 90    # ordinateur signalé sans connexion depuis plus longtemps
 $AdExpireSoonDays = 30  # compte signalé quand il expire dans moins de jours
@@ -72,7 +72,7 @@ function Get-ManageDirectorySections($Info) {
         $left = [int][math]::Floor(($_.Expires - $now).TotalDays)
         @{ Title = $userLabel[$_.Dn]; Detail = $(if ($left -lt 0) { "expiré depuis le $(Format-AdDate $_.Expires) : connexion refusée" } else { "expire le $(Format-AdDate $_.Expires) (dans $left jour(s))" }); State = $(if ($left -lt 0) { 'err' } else { 'warn' }) } })
     $computers = foreach ($c in @($Info.Computers | Sort-Object { if ($_.LastLogon) { $_.LastLogon } else { [datetime]::MinValue } })) {
-        $idle = if ($c.LastLogon) { [int]($now - $c.LastLogon).TotalDays }
+        $idle = if ($c.LastLogon) { ($now.Date - $c.LastLogon.Date).Days }
         $d = @{ Dn = $c.Dn; Name = $c.Name }
         $acts = @()
         $self = $c.Name -eq $env:COMPUTERNAME

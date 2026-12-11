@@ -17,7 +17,8 @@ function Get-PosteInfo {
               else { "Groupe de travail $($cs.Workgroup)" }
     [ordered]@{
         'PC'         = $env:COMPUTERNAME
-        'N° série'   = $bios.SerialNumber
+        # Textes d'usine des PC assemblés (« To be filled by O.E.M. ») : pas un numéro.
+        'N° série'   = $(if ($sn = "$($bios.SerialNumber)".Trim() -replace '(?i)^\s*(to be filled.*|default string|system serial number|not (specified|available|applicable)|none|n/?a|0+)\s*$', '') { $sn } else { 'non renseigné' })
         'Modèle'     = $model
         'Windows'    = '{0} {1} ({2}.{3})' -f ($os.Caption -replace '^Microsoft\s+', ''), $cv.DisplayVersion, $cv.CurrentBuild, $cv.UBR
         'RAM'        = $(if ($cs.TotalPhysicalMemory) { '{0:N0} Go' -f ($cs.TotalPhysicalMemory / 1GB) })
@@ -86,7 +87,7 @@ function Show-PosteInfo {
         })
         [void]$InfoPanel.Children.Add($row)
     }
-    $PosteSummary.Text = "$($info['PC']) · $($info['N° série'])"
+    $PosteSummary.Text = "$($info['PC'])$(if ($info['N° série'] -ne 'non renseigné') { " · $($info['N° série'])" })"
 }
 #endregion
 

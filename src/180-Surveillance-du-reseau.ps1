@@ -93,7 +93,8 @@ function Start-NetMonitor($Targets, [int]$Minutes, [bool]$UntilStop, $Options, $
     foreach ($code in @($NetMonEngine) + @(if ($Options.Lan) { $NetLanEngine })) {
         $rs = [runspacefactory]::CreateRunspace(); $rs.Open()
         $rs.SessionStateProxy.SetVariable('Shared', $sh)
-        $ps = [powershell]::Create(); $ps.Runspace = $rs; [void]$ps.AddScript("$code")
+        $ps = [powershell]::Create(); $ps.Runspace = $rs; # Fonction commune recopiée : ce moteur tourne dans un espace vide.
+        [void]$ps.AddScript("function Get-NetshLines {`n${function:Get-NetshLines}`n}`n$code")
         $engines += @{ PS = $ps; RS = $rs; H = $ps.BeginInvoke() }
     }
     $dlg = New-Xaml @"
@@ -404,11 +405,12 @@ $NetMonEngine = {
             if ($S.Wireless -and $now -ge $nextWifi) {
                 $nextWifi = $now.AddSeconds(30)
                 try {
-                    $txt = @(& netsh.exe wlan show interfaces)
+                    $txt = @(Get-NetshLines 'wlan show interfaces')
                     $w = @{ T = $now; Signal = $null; Bssid = $null; Channel = $null; Rate = $null; Ssid = $null }
                     foreach ($l in $txt) {
                         if ($l -match '^\s*Signal\s*:\s*(\d+)\s*%') { $w.Signal = [int]$Matches[1] }
-                        elseif ($l -match '^\s*BSSID\s*:\s*([0-9a-fA-F:]{17})') { $w.Bssid = $Matches[1].ToLower() }
+                        # « BSSID », « AP BSSID » (24H2) ou « Point d'accès… » (26H2) : seule autre adresse que celle de la carte.
+                        elseif ($l -notmatch '^\s*(Adresse physique|Physical address)' -and $l -match ':\s*([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})\s*$') { $w.Bssid = $Matches[1].ToLower() }
                         elseif ($l -match '^\s*(Canal|Channel)\s*:\s*(\d+)') { $w.Channel = [int]$Matches[2] }
                         elseif ($l -match '^\s*SSID\s*:\s*(.+)$') { $w.Ssid = $Matches[1].Trim() }
                         elseif ($l -match '(réception|Receive rate)[^:]*:\s*([\d.,]+)') { $w.Rate = $Matches[2] }

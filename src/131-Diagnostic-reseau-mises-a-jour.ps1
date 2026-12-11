@@ -2,19 +2,20 @@
     $rows = New-Object System.Collections.ArrayList
     $add = { param($Label, $State, $Detail, $Fix, $Id) [void]$rows.Add((New-DiagRow $Label $State $Detail $Fix $Id)) }
 
-    $up = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object Status -eq 'Up')
+    # Npcap (Wireshark) se déclare carte physique toujours branchée : écartée, elle cachait une vraie absence de réseau.
+    $up = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -notmatch 'loopback|npcap' })
     if (-not $up.Count) { & $add 'Carte réseau' 'err' 'Aucune carte connectée : câble débranché, Wi-Fi coupé ou mode avion' 'NetStack'; return , $rows }
     foreach ($a in $up) {
         $wifi = "$($a.PhysicalMediaType)" -match '802\.11|Wireless' -or $a.NdisPhysicalMedium -eq 9
         if ($wifi) {
-            $w = (& netsh.exe wlan show interfaces) -join "`n"
+            $w = (Get-NetshLines 'wlan show interfaces') -join "`n"
             $sig = if ($w -match 'Signal\s*:\s*(\d+)\s*%') { [int]$Matches[1] }
             $ssid = if ($w -match '(?m)^\s*SSID\s*:\s*(.+)$') { $Matches[1].Trim() }
             $ch = if ($w -match '(?m)^\s*(Canal|Channel)\s*:\s*(\d+)') { [int]$Matches[2] }
             $band = if ($w -match '(?m)^\s*(Bande|Band)\s*:\s*(.+)$') { $Matches[2].Trim() } elseif ($ch) { if ($ch -gt 14) { '5 GHz' } else { '2,4 GHz' } }
             $state = if ($sig -and $sig -lt 40) { 'err' } elseif (($sig -and $sig -lt 60) -or $band -match '^2') { 'warn' } else { 'ok' }
             $tip = if ($sig -and $sig -lt 60) { ' · signal faible : rapprocher le PC de la borne' } elseif ($band -match '^2') { ' · 2,4 GHz : plus lent et plus encombré que le 5 GHz' }
-            & $add 'Connexion Wi-Fi' $state ("« $ssid » · signal $sig % · $band · $($a.LinkSpeed)$tip")
+            & $add 'Connexion Wi-Fi' $state ("« $ssid » · $(if ($sig) { "signal $sig %" } else { 'signal non lu' })$(if ($band) { " · $band" }) · $($a.LinkSpeed)$tip")
         }
         else {
             $slow = $a.ReceiveLinkSpeed -and $a.ReceiveLinkSpeed -lt 1e9
@@ -77,11 +78,12 @@
     foreach ($k in Get-ChildItem 'HKCU:\Network' -ErrorAction SilentlyContinue) { $drives["$($k.PSChildName.ToUpper()):"] = (Get-ItemProperty $k.PSPath).RemotePath }
     foreach ($d in Get-CimInstance Win32_MappedLogicalDisk -ErrorAction SilentlyContinue) { $drives[$d.Name] = $d.ProviderName }
     if ($drives.Count) {
-        $bad = @(); $okList = @()
+        $bad = @(); $okList = @(); $seen = @{}
         foreach ($l in $drives.Keys | Sort-Object) {
             $path = $drives[$l]
             $srv = ($path -split '\\' | Where-Object { $_ })[0]
-            if ($srv -and (Test-TcpPort $srv 445)) { $okList += "$l $path" } else { $bad += "$l $path" }
+            if ($srv -and -not $seen.ContainsKey("$srv")) { $seen["$srv"] = Test-TcpPort $srv 445 3000 }
+            if ($srv -and $seen["$srv"]) { $okList += "$l $path" } else { $bad += "$l $path" }
         }
         & $add 'Lecteurs réseau' $(if ($bad.Count) { 'err' } else { 'ok' }) $(
             if ($bad.Count) { "Injoignable(s) : $($bad -join ', ') · serveur éteint, hors du réseau du client ou VPN coupé$(if ($okList.Count) { " · accessibles : $($okList -join ', ')" })" } else { $okList -join ' · ' })
@@ -130,7 +132,7 @@
 
     # Proxy de Windows (WinHTTP : Windows Update, winget, services, Office en partie) comparé à celui des navigateurs
     # (WinINET) : différents, certains logiciels passent et d'autres non.
-    $wh = "$((& netsh.exe winhttp show proxy 2>$null) -join ' ')"
+    $wh = "$((Get-NetshLines 'winhttp show proxy') -join ' ')"
     $whProxy = if ($wh -match '(?:Proxy Server\(s\)|Serveur\(s\) proxy)\s*:\s*(\S+)') { $Matches[1] } else { '' }
     $ieProxy = if ($is.ProxyEnable -eq 1 -and $is.ProxyServer) { "$($is.ProxyServer)" } else { '' }
     if ($wh) {
@@ -218,15 +220,15 @@ function Get-DiagNetDeep {
         $bssids = @($conn | ForEach-Object { if ($_.Message -match '(?m)BSSID\s*:\s*([0-9a-fA-F:-]{17})') { $Matches[1].ToLower() } } | Sort-Object -Unique)
         if ($disc.Count + $fail.Count + $conn.Count) {
             & $add 'Décrochages Wi-Fi · 7 jours' $(if ($disc.Count + $fail.Count -gt 25) { 'err' } elseif ($disc.Count + $fail.Count -gt 10) { 'warn' } else { 'ok' }) (
-                '{0} connexion(s), {1} déconnexion(s), {2} échec(s) · {3} borne(s) différente(s){4}' -f $conn.Count, $disc.Count, $fail.Count, $bssids.Count, $(if ($top) { " · raisons : $top" }))
+                '{0} connexion(s), {1} déconnexion(s), {2} échec(s){3}{4}' -f $conn.Count, $disc.Count, $fail.Count, $(if ($bssids.Count) { " · $($bssids.Count) borne(s) différente(s)" }), $(if ($top) { " · raisons : $top" }))
         }
         elseif (-not $IsAdmin) { & $add 'Décrochages Wi-Fi · 7 jours' 'warn' 'Journal Wi-Fi lisible en administrateur seulement' }
 
-        $cur = (& netsh.exe wlan show interfaces) -join "`n"
+        $cur = (Get-NetshLines 'wlan show interfaces') -join "`n"
         $myCh = if ($cur -match '(?m)^\s*(Canal|Channel)\s*:\s*(\d+)') { [int]$Matches[2] }
         $mySsid = if ($cur -match '(?m)^\s*SSID\s*:\s*(.+)$') { $Matches[1].Trim() }
         $nets = @(); $ssid = $null; $n = $null
-        foreach ($l in @(& netsh.exe wlan show networks mode=bssid)) {
+        foreach ($l in @(Get-NetshLines 'wlan show networks mode=bssid')) {
             if ($l -match '^SSID \d+\s*:\s*(.*)$') { $ssid = $Matches[1].Trim() }
             elseif ($l -match '^\s*BSSID \d+\s*:\s*(\S+)') { $n = [pscustomobject]@{ Ssid = $ssid; Bssid = $Matches[1]; Signal = 0; Ch = 0 }; $nets += $n }
             elseif ($n -and $l -match '^\s*Signal\s*:\s*(\d+)\s*%') { $n.Signal = [int]$Matches[1] }

@@ -404,11 +404,11 @@ $MainXamlText = @'
           <Border Style="{StaticResource XPanel}" Margin="0,0,0,12" Padding="14,12,12,8">
             <StackPanel>
               <Grid Name="PosteHeader" Background="Transparent" Cursor="Hand" ToolTip="Afficher / masquer les infos du poste">
-                <StackPanel Orientation="Horizontal">
+                <DockPanel Margin="0,0,18,0">
                   <TextBlock Text="&#xE7F8;" FontFamily="{StaticResource Icons}" FontSize="12" Foreground="#0067C0" VerticalAlignment="Center" Margin="0,0,8,0"/>
                   <TextBlock Name="PosteLabel" Text="POSTE" FontFamily="Consolas" FontSize="10" FontWeight="Bold" Foreground="#0067C0" VerticalAlignment="Center"/>
-                  <TextBlock Name="PosteSummary" FontFamily="Consolas" FontSize="10" Foreground="#8A8A94" Margin="10,0,0,0" VerticalAlignment="Center"/>
-                </StackPanel>
+                  <TextBlock Name="PosteSummary" FontFamily="Consolas" FontSize="10" Foreground="#8A8A94" Margin="10,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
                 <TextBlock Name="PosteChevron" Text="&#xE70E;" FontFamily="{StaticResource Icons}" FontSize="10" Foreground="#7A7A84" HorizontalAlignment="Right" VerticalAlignment="Center"/>
               </Grid>
               <StackPanel Name="InfoPanel" Margin="0,10,0,0"/>

@@ -141,6 +141,10 @@ for ($n = 1; $n -le $lignes.Count; $n++) {
     if ($l -match 'while\s*\(\s*\(?\s*Get-Process\b' -and $l -notmatch 'Get-Date|Elapsed|-lt') { Add-Defaut 'attente sans limite' $n $l.Trim() }
     # 8. Fichier d'état réécrit directement : une coupure le perd. Passer par Write-StateFile ou Write-StateCsv.
     if ($l -match $fichiersEtat -and $l -match 'WriteAll(Text|Lines|Bytes)\(|Export-Csv|Set-Content|Out-File' -and $l -notmatch '-Append') { Add-Defaut 'écriture non protégée' $n $l.Trim() }
+    # 19. Jours arrondis (2 jours et demi donnent 3) : compter des dates ou des jours entiers.
+    if ($l -match '\[int\]\s*(\(.*\)|\$[\w.]+)\.TotalDays') { Add-Defaut 'jours arrondis' $n $l.Trim() }
+    # 20. Réponse de netsh lue directement : accents et espaces abîmés selon la version de Windows. Passer par Get-NetshLines.
+    if ($l -match '&\s*netsh(\.exe)?\s+(wlan|winhttp)\s+show') { Add-Defaut 'netsh lu directement' $n $l.Trim() }
 }
 
 # --- 9. Date lue dans un fichier sans vérification : une ligne abîmée arrête le traitement.
@@ -315,6 +319,11 @@ foreach ($s in Find-Noeud 'ExpandableStringExpressionAst') {
             if ($u -notmatch $automatiques -and -not $ici.ContainsKey($u) -and -not $auScript.ContainsKey($u)) { Add-Defaut 'variable vide dans un script' $v.Extent.StartLineNumber "`$$u" }
         }
     }
+}
+
+# --- 21. Fonction qui n'est plus appelée nulle part (ni par son nom dans un texte) : code mort.
+foreach ($f in Find-Noeud 'FunctionDefinitionAst') {
+    if ([regex]::Matches($texte, "(?i)(?<![\w-])$([regex]::Escape($f.Name))(?![\w-])").Count -lt 2) { Add-Defaut 'fonction jamais appelée' $f.Extent.StartLineNumber $f.Name }
 }
 
 # --- 10. Fin de ligne abîmée (retour chariot seul) : décale les numéros de ligne et peut casser un texte.

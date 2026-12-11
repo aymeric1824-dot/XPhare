@@ -1,8 +1,8 @@
 {
-    "version":  "2026.12.11.5",
+    "version":  "2026.12.11.6",
     "fichier":  "XPhare.ps1",
-    "sha256":  "F2833BB96106B21B7701397E05025EA4E4B9F2D3FCEE93C8272A3E602F3B988C",
+    "sha256":  "9880AD9227C88B26BA2A71CACE2FF11E0B4CE91C954810E364D3201080B148E7",
     "date":  "2026-12-11",
     "signe":  false,
-    "notes":  "Sept familles de defauts de plus verifiees a chaque construction ; cle USB, veille et echecs d ecriture mieux signales"
+    "notes":  "Audit complet : Wi-Fi de nouveau lu sous Windows 26H2, fausses alertes retirées (lecteurs réseau, carte Npcap, coupures Wi-Fi), jours comptés juste, installations en échec et plantages anciens bien classés, rapports client plus exacts, restes de tests nettoyés."
 }

@@ -259,7 +259,6 @@ function Find-ShareToolUpdate {
 }
 
 # Fichier de remplacement acceptable : UTF-8 avec BOM (sinon PowerShell 5.1 lit mal les accents) et sans erreur de syntaxe.
-function Test-ToolFileValid([string]$Path) { Test-ToolBytesValid ([IO.File]::ReadAllBytes($Path)) }
 function Test-ToolBytesValid([byte[]]$b) {
     if ($b.Length -lt 3 -or $b[0] -ne 0xEF -or $b[1] -ne 0xBB -or $b[2] -ne 0xBF) { return 'fichier sans BOM UTF-8' }
     $err = $null; $tok = $null

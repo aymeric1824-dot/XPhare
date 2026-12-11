@@ -1,4 +1,4 @@
-#region Gestion du serveur : imprimantes partagées, machines virtuelles, DHCP et DNS
+﻿#region Gestion du serveur : imprimantes partagées, machines virtuelles, DHCP et DNS
 # Vues de la section GÉRER (cadre : 439-Interface-gestion-serveur.ps1).
 $DnsStaleDays = 30   # enregistrement dynamique d'un poste non renouvelé depuis plus longtemps : ancien
 
@@ -194,7 +194,7 @@ function Get-ManageVmsSections($Info) {
         if ($v.Repl -eq 'Critical') { $state = 'err' }
         $snapText = if ($v.Snaps) { " · $($v.Snaps) point(s) de contrôle, le plus ancien du {0:dd/MM/yyyy}" -f $v.OldestSnap }
         @{ Title = $v.Name
-           Detail = "$(if ($fr[$v.State]) { $fr[$v.State] } else { $v.State })$(if ($v.State -eq 'Running' -and $v.Uptime) { " depuis $([int]$v.Uptime.TotalDays) j" }) · $('{0:N0}' -f ($v.Memory / 1GB)) Go · $($v.Cpu) processeur(s) · disques $('{0:N0}' -f ($v.Disk / 1GB)) Go$snapText$(if ($v.Repl -and $v.Repl -ne 'NotApplicable') { " · réplication : $($v.Repl)" })"
+           Detail = "$(if ($fr[$v.State]) { $fr[$v.State] } else { $v.State })$(if ($v.State -eq 'Running' -and $v.Uptime) { " depuis $([int][math]::Floor($v.Uptime.TotalDays)) j" }) · $('{0:N0}' -f ($v.Memory / 1GB)) Go · $($v.Cpu) processeur(s) · disques $('{0:N0}' -f ($v.Disk / 1GB)) Go$snapText$(if ($v.Repl -and $v.Repl -ne 'NotApplicable') { " · réplication : $($v.Repl)" })"
            State = $state; Actions = @(Get-VmActions $v) }
     }
     @(@{ Header = 'MACHINES VIRTUELLES'; Rows = @($rows); Empty = 'Aucune machine virtuelle.'

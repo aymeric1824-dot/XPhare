@@ -1,4 +1,4 @@
-#region Remise au client : page simple, sans jargon, à montrer ou imprimer pour l'utilisateur du poste
+﻿#region Remise au client : page simple, sans jargon, à montrer ou imprimer pour l'utilisateur du poste
 
 # Verdict en mots simples selon le score de santé (mêmes seuils que la jauge).
 function Get-ClientVerdict([int]$Score) {
@@ -9,7 +9,7 @@ function Get-ClientVerdict([int]$Score) {
 
 # Conseils : quelques bons réflexes, plus un conseil par problème restant reconnu (mots du libellé ou du détail).
 $HandoverAdviceRules = @(
-    @{ Match = 'espace (libre|disque)|disque (presque )?plein|se remplit|stockage'; Text = 'Votre disque se remplit : videz la Corbeille et le dossier Téléchargements de temps en temps.' }
+    @{ Match = 'espace (libre|disque)|place libre|disque (presque )?plein|se remplit|stockage'; Text = 'Votre disque se remplit : videz la Corbeille et le dossier Téléchargements de temps en temps.' }
     @{ Match = 'batterie'; Text = 'La batterie a perdu de sa capacité : prévoyez son remplacement si l''autonomie devient gênante.' }
     @{ Match = 'sauvegarde|backup|historique des fichiers'; Text = 'Vérifiez que vos fichiers importants sont sauvegardés (clé, disque externe ou OneDrive).' }
     @{ Match = 'mise.? à jour|windows update|correctif'; Text = 'Laissez Windows installer ses mises à jour et redémarrez quand il le demande.' }
@@ -51,6 +51,7 @@ h1{font-size:28px;margin:4px 0} h2{font-size:17px;color:#0067C0;margin:28px 0 8p
     if ($ba) { [void]$sb.Append("<h2>Avant / après notre passage</h2>$ba") }
     [void]$sb.Append('<h2>Ce que nous avons fait</h2>')
     if ($done.Count) { [void]$sb.Append('<ul>' + (($done | Select-Object -First 25 | ForEach-Object { "<li>$(& $h $_)</li>" }) -join '') + '</ul>') }
+    elseif ($left.Count) { [void]$sb.Append('<p>Nous avons contrôlé votre ordinateur. Aucune réparation n''a encore été faite : les points à traiter sont ci-dessous.</p>') }
     else { [void]$sb.Append('<p>Nous avons contrôlé votre ordinateur : aucune réparation n''a été nécessaire.</p>') }
     [void]$sb.Append('<h2>Ce qu''il reste à prévoir</h2>')
     if ($left.Count) {

@@ -103,7 +103,8 @@ function Add-TrendHints([string]$Theme, $Rows) {
     $hist = @(Get-DiagHistoryRows)
     if (-not $hist.Count) { return }
     $now = Get-Date
-    foreach ($r in $Rows | Where-Object { $_.State -ne 'ok' }) {
+    # Point illisible sans droits administrateur : pas un défaut, donc pas de « en défaut depuis ».
+    foreach ($r in $Rows | Where-Object { $_.State -ne 'ok' -and $_.Detail -notmatch 'en administrateur seulement' }) {
         $t = Measure-LabelTrend $hist $Theme $r.Label $now
         if ($t.Streak -ge 2) { $r.Detail += ' · en défaut depuis la visite du {0:dd/MM/yyyy} ({1} visites de suite)' -f $t.Since, $t.Streak }
         elseif ($t.Bad -ge 2) { $r.Detail += " · revient : en défaut à $($t.Bad) des $($t.Visits) dernières visites" }

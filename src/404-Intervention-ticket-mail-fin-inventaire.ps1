@@ -178,12 +178,12 @@ function Get-PosteInventory([bool]$WithUpdates) {
     }
     [pscustomobject]@{
         Date = (Get-Date).ToString('s'); Pc = $env:COMPUTERNAME; Maker = "$($cs.Manufacturer)".Trim(); Model = "$($cs.Model)".Trim()
-        Serial = "$($bios.SerialNumber)".Trim(); Bios = "$($bios.SMBIOSBIOSVersion)"; BiosDate = $(if ($bios.ReleaseDate) { $bios.ReleaseDate.ToString('dd/MM/yyyy') })
+        Serial = "$($bios.SerialNumber)".Trim() -replace '(?i)^\s*(to be filled.*|default string|system serial number|not (specified|available|applicable)|none|n/?a|0+)\s*$', ''; Bios = "$($bios.SMBIOSBIOSVersion)"; BiosDate = $(if ($bios.ReleaseDate) { $bios.ReleaseDate.ToString('dd/MM/yyyy') })
         Cpu = "$(@(Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue)[0].Name)".Trim(); RamGb = [Math]::Round($cs.TotalPhysicalMemory / 1GB, 1)
         Os = "$($os.Caption) $($os.Version)"; OsInstalled = $(if ($os.InstallDate) { $os.InstallDate.ToString('dd/MM/yyyy') })
         Disks = @(Get-CimInstance Win32_DiskDrive -ErrorAction SilentlyContinue | ForEach-Object { '{0} ({1:N0} Go)' -f "$($_.Model)".Trim(), ($_.Size / 1GB) })
         Gpu = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name)".Trim() })
-        Nics = @(Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled = True' -ErrorAction SilentlyContinue | ForEach-Object { '{0} · {1} · {2}' -f "$($_.Description)".Trim(), $_.MACAddress, (@($_.IPAddress) -join ', ') })
+        Nics = @(Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled = True' -ErrorAction SilentlyContinue | Where-Object { $_.Description -notmatch 'loopback|npcap' } | ForEach-Object { '{0} · {1} · {2}' -f "$($_.Description)".Trim(), $_.MACAddress, (@($_.IPAddress) -join ', ') })
         Apps = $apps; Updates = $updates
     }
 }
@@ -191,8 +191,8 @@ function Get-PosteInventory([bool]$WithUpdates) {
 function ConvertTo-InventoryHtml($Inv) {
     $h = { param($s) [Net.WebUtility]::HtmlEncode("$s") }
     $warranty = Get-WarrantyUrl $Inv.Maker $Inv.Serial
-    $rows = [ordered]@{ 'Fabricant et modèle' = "$($Inv.Maker) $($Inv.Model)"; 'N° de série' = $Inv.Serial; 'BIOS' = "$($Inv.Bios) du $($Inv.BiosDate)"
-                        'Processeur' = $Inv.Cpu; 'Mémoire' = "$($Inv.RamGb) Go"; 'Disques' = ($Inv.Disks -join ' · '); 'Carte graphique' = ($Inv.Gpu -join ' · ')
+    $rows = [ordered]@{ 'Fabricant et modèle' = "$($Inv.Maker) $($Inv.Model)"; 'N° de série' = $(if ($Inv.Serial) { $Inv.Serial } else { 'non renseigné' }); 'BIOS' = "$($Inv.Bios) du $($Inv.BiosDate)"
+                        'Processeur' = $Inv.Cpu; 'Mémoire' = ('{0:0.#} Go' -f $Inv.RamGb); 'Disques' = ($Inv.Disks -join ' · '); 'Carte graphique' = ($Inv.Gpu -join ' · ')
                         'Windows' = "$($Inv.Os) (installé le $($Inv.OsInstalled))"; 'Réseau' = ($Inv.Nics -join ' / ') }
     $sb = New-Object Text.StringBuilder
     [void]$sb.Append("<!DOCTYPE html><html lang=`"fr`"><head><meta charset=`"utf-8`"><title>Inventaire · $(& $h $Inv.Pc)</title><style>body{font-family:Segoe UI,Arial,sans-serif;color:#1d1d22;margin:32px auto;max-width:980px;padding:0 20px} h1{font-size:24px} h2{font-size:15px;text-transform:uppercase;color:#0067C0;border-bottom:2px solid #0067C0;padding-bottom:4px;margin-top:26px} table{border-collapse:collapse;width:100%;font-size:13px} td,th{border-bottom:1px solid #eee;padding:5px 8px;text-align:left;vertical-align:top} th{background:#f6f6f8} .meta{color:#666;font-size:13px} .up{color:#8a5d00;font-weight:600}</style></head><body>")

@@ -200,6 +200,8 @@ function ConvertTo-TimeSavedHtml($Balance) {
 
 # --- Explications en langage clair (page pour le client) ---------------------------------------------------------
 $PlainExplanations = @(
+    @{ Match = 'place libre'; Text = 'Le disque se remplit vite : sans ménage, il sera bientôt plein.' }
+    @{ Match = 'configuration du pare-feu illisible'; Text = 'Le pare-feu n''a pas pu relire ses réglages à un moment : le plus souvent sans conséquence, à surveiller.' }
     @{ Match = 'installation qui échoue|échoue et se relance'; Text = 'Un logiciel n''arrive pas à s''installer ou à se mettre à jour et réessaie en boucle : il faut le réparer ou le désinstaller.' }
     @{ Match = 'smb ?v?1|protocole smb'; Text = 'Un ancien protocole de partage de fichiers, utilisé par certains virus, est encore actif.' }
     @{ Match = 'arrêts? brutaux|bouton marche|redémarré par|arrêt inattendu|coupure de courant'; Text = 'L''ordinateur s''est éteint ou a redémarré sans passer par l''arrêt normal : risque de fichiers abîmés.' }

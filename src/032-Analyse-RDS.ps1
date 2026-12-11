@@ -974,15 +974,34 @@ function Read-ClientData([int]$Days) {
 }
 
 # État actuel du poste : cartes réseau, Wi-Fi, économie d'énergie, VPN, transport du Bureau à distance, mise en veille.
+# Texte de netsh, lu octet par octet : Windows 11 26H2 l'écrit en UTF-8 (espaces insécables avant les deux-points), les
+# versions plus anciennes dans la page de codes de la console. Lu comme l'un ou l'autre, le signal et le canal étaient vides.
+function Get-NetshLines([string]$Arguments) {
+    $i = New-Object Diagnostics.ProcessStartInfo (Join-Path $env:SystemRoot 'System32\netsh.exe'), $Arguments
+    $i.UseShellExecute = $false; $i.RedirectStandardOutput = $true; $i.CreateNoWindow = $true
+    $p = $null; $m = New-Object IO.MemoryStream
+    try {
+        $p = [Diagnostics.Process]::Start($i)
+        $p.StandardOutput.BaseStream.CopyTo($m)
+        [void]$p.WaitForExit(5000)
+        $b = $m.ToArray()
+        $t = try { (New-Object Text.UTF8Encoding $false, $true).GetString($b) }
+             catch { [Text.Encoding]::GetEncoding([Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage).GetString($b) }
+        $t.Replace([string][char]0xA0, ' ') -split '\r?\n'
+    }
+    catch { }
+    finally { $m.Dispose(); if ($p) { $p.Dispose() } }
+}
+
 function Get-ClientSnapshot {
     $rows = New-Object System.Collections.ArrayList
     $add = { param($l, $v, $s) [void]$rows.Add([pscustomobject]@{ Label = $l; Value = "$v"; State = $s }) }
     $up = @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object Status -eq 'Up')
-    $phys = @($up | Where-Object { $_.HardwareInterface })
+    $phys = @($up | Where-Object { $_.HardwareInterface -and $_.InterfaceDescription -notmatch 'loopback|npcap' })
     foreach ($a in $phys) { & $add "Carte réseau « $($a.Name) »" "$($a.InterfaceDescription) · $($a.LinkSpeed)" 'ok' }
     $vpn = @($up | Where-Object { $_.InterfaceDescription -match 'VPN|TAP-|WireGuard|Fortinet|AnyConnect|PANGP|GlobalProtect|SonicWall|Wintun|TUN|Sophos|Stormshield' })
     & $add 'VPN connecté' $(if ($vpn.Count) { ($vpn | ForEach-Object InterfaceDescription) -join ', ' } else { 'aucun' }) 'info'
-    $wl = (& netsh.exe wlan show interfaces 2>$null) -join "`n"
+    $wl = (Get-NetshLines 'wlan show interfaces') -join "`n"
     $wifiSig = $null
     if ($wl -match '(?m)^\s*SSID\s*:\s*(.+)$') {
         $ssid = $Matches[1].Trim()

@@ -119,7 +119,7 @@ function Get-PosteMemoryLines($Mem) {
     if ($Mem.Client -and $Mem.ClientVisits) { & $add "Chez $($Mem.Client)" "$($Mem.ClientVisits) intervention(s) sur $($Mem.ClientPostes) poste(s)" 'info' }
     foreach ($r in $Mem.Recurring | Select-Object -First 5) {
         $where = if ($r.Scope -eq 'poste') { 'sur ce poste' } else { 'chez ce client' }
-        $every = if ($r.EveryDays -gt 0) { ", environ tous les $($r.EveryDays) jours" } else { '' }
+        $every = if ($r.EveryDays -eq 1) { ', environ chaque jour' } elseif ($r.EveryDays -gt 1) { ", environ tous les $($r.EveryDays) jours" } else { '' }
         & $add "Revient souvent : $($r.Text)" "$($r.Count) fois $where en $RecurringDays jours$every : chercher la cause" 'warn'
     }
     @($lines)
