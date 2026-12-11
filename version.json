@@ -1,8 +1,8 @@
 {
-    "version":  "2026.12.09.5",
+    "version":  "2026.12.11",
     "fichier":  "XPhare.ps1",
-    "sha256":  "01980D53C5EDBD5A54C774FCFBB8CD15678A708439C3EE70D5FAC990C5D4F7E4",
-    "date":  "2026-12-09",
+    "sha256":  "B6BC0F0DE282F6477BEEE01790438DE0518793B559FEB8BFFB04C13341886547",
+    "date":  "2026-12-11",
     "signe":  false,
-    "notes":  "Fluidité : fin de panier, le contrôle du poste s\u0027affiche tout de suite ; la fiche pour Mes cours est écrite ensuite, fenêtre libre, avec un message à la fin"
+    "notes":  "Corrections : HP Image Assistant copié depuis la clé n\u0027est plus refusé à tort ; éditeur des fichiers téléchargés contrôlé par son nom exact ; petit nettoyage de disque qui n\u0027affiche plus un faux échec ; prévision « disque plein » à partir de la place libre actuelle ; message de la fiche Mes cours qui dit où elle est vraiment"
 }

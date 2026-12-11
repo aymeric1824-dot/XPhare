@@ -46,7 +46,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 #region Version publiée
 # Numéro de la version publiée sur GitHub (aaaa.mm.jj, puis .2, .3… pour une deuxième version le même jour).
 # Changé seulement par Publier.ps1, jamais à la main : il est comparé à celui du manifeste en ligne.
-$ReleaseVersion = '2026.12.09.5'
+$ReleaseVersion = '2026.12.11'
 # Manifeste de la dernière version publiée (numéro, fichier, empreinte SHA-256), écrit par Publier.ps1.
 # Le catalogue peut en donner un autre (Réglage;MiseAJour;https://…) ou couper la vérification (Réglage;MiseAJour;Non).
 $UpdateManifestUrl = 'https://raw.githubusercontent.com/aymeric1824-dot/XPhare/main/version.json'
@@ -1674,6 +1674,17 @@ if (-not (Test-Path -LiteralPath `$adm)) {
 }
 if ((Get-Acl -LiteralPath `$adm).GetOwner([Security.Principal.SecurityIdentifier]).Value -notin 'S-1-5-32-544', 'S-1-5-18') { throw "Dossier `$adm non sécurisé : opération annulée" }
 "@
+
+# Éditeur d'un fichier signé, pour les scripts administrateur qui téléchargent : signature valide et organisation (O=)
+# exactement égale à l'un des noms attendus. « Contient » laissait passer un nom plus long (« HP Incorporated… »).
+$SignerCheckScript = @'
+function Test-SignedBy([string]$File, [string[]]$Org) {
+    $s = Get-AuthenticodeSignature -LiteralPath $File
+    if ($s.Status -ne 'Valid' -or -not $s.SignerCertificate) { return $false }
+    $o = @($s.SignerCertificate.SubjectName.Format($true) -split '\r?\n' | Where-Object { $_ -match '^O=' } | ForEach-Object { $_.Substring(2).Trim().Trim('"') })
+    $o.Count -eq 1 -and $Org -contains $o[0]
+}
+'@
 
 # Fichier d'échange avec un processus élevé (compte administrateur éventuellement différent).
 # Nom unique : plusieurs actions peuvent tourner en même temps.
@@ -4255,12 +4266,12 @@ $HpiaPageUrl = 'https://ftp.ext.hp.com/pub/caps-softpaq/cmit/HPIA.html'
 # de la signature HP. Définit $exe, le programme à lancer.
 function Get-HpiaPrepareScript($Tool) {
     $check = @'
-$sig = Get-AuthenticodeSignature -LiteralPath $exe
-if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=HP Inc') { throw "HP Image Assistant refusé : signature HP absente ou invalide ($exe)" }
+if (-not (Test-SignedBy $exe 'HP Inc.', 'HP Inc')) { throw "HP Image Assistant refusé : signature HP absente ou invalide ($exe)" }
 '@
     # Dossier administrateur dans tous les cas : HP Image Assistant y télécharge ses mises à jour (Softpaqs).
     $lines = @(
         $AdminDirScript
+        $SignerCheckScript
         "`$safe = $(ConvertTo-PsLiteral $HpiaSafeDir)"
         'New-Item -ItemType Directory -Path $safe -Force | Out-Null   # droits hérités du dossier administrateur'
     )
@@ -4293,7 +4304,8 @@ Invoke-WebRequest -Uri `$links[0].Value -OutFile `$exe -UseBasicParsing -Timeout
         # Dossier copié depuis un emplacement modifiable par tous : ses bibliothèques (DLL) sont chargées en
         # administrateur, chacune doit avoir une signature valide (le paquet hp-hpia-*.exe, lui, est signé HP).
         $lines += @'
-$bad = @(Get-ChildItem -LiteralPath $tool -Recurse -File -Include *.exe, *.dll | Where-Object { (Get-AuthenticodeSignature -LiteralPath $_.FullName).Status -ne 'Valid' } | ForEach-Object Name)
+# (-Include est ignoré avec -LiteralPath : les .json et .txt, jamais signés, faisaient refuser l'outil à tort.)
+$bad = @(Get-ChildItem -LiteralPath $tool -Recurse -File | Where-Object { $_.Extension -in '.exe', '.dll' -and (Get-AuthenticodeSignature -LiteralPath $_.FullName).Status -ne 'Valid' } | ForEach-Object Name)
 if ($bad.Count) { throw "HP Image Assistant refusé : fichier(s) sans signature valide ($(($bad | Select-Object -First 3) -join ', ')). Déposer plutôt le paquet hp-hpia-*.exe dans le dossier de l'outil" }
 '@
     }
@@ -5809,8 +5821,8 @@ $ManageViews['Vms'] = @{ Label = 'Machines virtuelles'; Title = 'Machines'; Sub 
 # Liste : $WebApps (configuration, avant le catalogue).
 # winget absent (poste neuf avant la mise à jour du Store) : téléchargement direct chez l'éditeur, signature vérifiée.
 $WebDirect = @{
-    'Google.Chrome'      = @{ Url = 'https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi'; File = 'chrome.msi'; Signer = 'O=Google LLC' }
-    'Mozilla.Firefox.fr' = @{ Url = 'https://download.mozilla.org/?product=firefox-msi-latest-ssl&os=win64&lang=fr'; File = 'firefox.msi'; Signer = 'O=Mozilla Corporation' }
+    'Google.Chrome'      = @{ Url = 'https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi'; File = 'chrome.msi'; Signer = 'Google LLC' }
+    'Mozilla.Firefox.fr' = @{ Url = 'https://download.mozilla.org/?product=firefox-msi-latest-ssl&os=win64&lang=fr'; File = 'firefox.msi'; Signer = 'Mozilla Corporation' }
 }
 $OfficeSetupUrl = 'https://officecdn.microsoft.com/pr/wsus/setup.exe'   # Office Deployment Tool, signé Microsoft
 $OfficeApps = [ordered]@{ Word = 'Word'; Excel = 'Excel'; PowerPoint = 'PowerPoint'; Outlook = 'Outlook (classique)'; OneNote = 'OneNote'; OneDrive = 'OneDrive'; Access = 'Access' }
@@ -5831,11 +5843,11 @@ function Install-WebApp([string]$Id) {
 if (-not `$wg) {
     Write-Host 'winget absent : téléchargement direct chez l''éditeur.' -ForegroundColor Yellow
 $AdminDirScript
+$SignerCheckScript
     `$f = Join-Path `$adm $(ConvertTo-PsLiteral $d.File)
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     Invoke-WebRequest -Uri $(ConvertTo-PsLiteral $d.Url) -OutFile `$f -UseBasicParsing
-    `$sig = Get-AuthenticodeSignature -LiteralPath `$f
-    if (`$sig.Status -ne 'Valid' -or `$sig.SignerCertificate.Subject -notmatch $(ConvertTo-PsLiteral ([regex]::Escape($d.Signer)))) { Remove-Item -LiteralPath `$f -Force; throw "Fichier téléchargé refusé : signature de l'éditeur absente ou invalide" }
+    if (-not (Test-SignedBy `$f $(ConvertTo-PsLiteral $d.Signer))) { Remove-Item -LiteralPath `$f -Force; throw "Fichier téléchargé refusé : signature de l'éditeur absente ou invalide" }
     for (`$try = 0; `$try -lt 3; `$try++) {
         Wait-Msi
         `$p = Start-Process msiexec.exe -ArgumentList "/i ```"`$f```" /qn /norestart" -Wait -PassThru
@@ -5944,14 +5956,14 @@ $(if ($Prep.RemoveOthers) { "  <RemoveMSI />`r`n" })  <Display Level="None" Acce
     $code = Invoke-Elevated @"
 `$Host.UI.RawUI.WindowTitle = 'XPhare · Microsoft 365'
 $AdminDirScript
+$SignerCheckScript
 `$dir = Join-Path `$adm 'Office'
 New-Item -ItemType Directory -Path `$dir -Force | Out-Null
 `$setup = Join-Path `$dir 'setup.exe'
 Write-Host ''; Write-Host '1/3  Outil de déploiement Office (Microsoft)' -ForegroundColor Yellow
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 Invoke-WebRequest -Uri $(ConvertTo-PsLiteral $OfficeSetupUrl) -OutFile `$setup -UseBasicParsing
-`$sig = Get-AuthenticodeSignature -LiteralPath `$setup
-if (`$sig.Status -ne 'Valid' -or `$sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { Remove-Item -LiteralPath `$setup -Force; throw "Outil Office refusé : signature Microsoft absente ou invalide" }
+if (-not (Test-SignedBy `$setup 'Microsoft Corporation')) { Remove-Item -LiteralPath `$setup -Force; throw "Outil Office refusé : signature Microsoft absente ou invalide" }
 Set-Content -LiteralPath (Join-Path `$dir 'config.xml') -Value $(ConvertTo-PsLiteral $xml) -Encoding UTF8
 Write-Host ''; Write-Host 'Téléchargement de Microsoft 365 (avant de retirer quoi que ce soit)' -ForegroundColor Yellow
 `$p = Start-Process `$setup -ArgumentList '/download config.xml' -WorkingDirectory `$dir -Wait -PassThru
@@ -6736,7 +6748,7 @@ function Get-MsertVerdict([string]$LogText) {
     [pscustomobject]@{ Clean = $clean; Threats = $threats; Code = $code; Known = ($clean -or $threats.Count -gt 0) }
 }
 
-$SafetyScannerScript = $AdminDirScript + @"
+$SafetyScannerScript = "$AdminDirScript`r`n$SignerCheckScript" + @"
 
 function Get-MsertVerdict { ${function:Get-MsertVerdict} }
 "@ + @'
@@ -6746,8 +6758,7 @@ $exe = Join-Path $adm 'msert.exe'
 Write-Host '1/3 Téléchargement de Microsoft Safety Scanner (200 Mo environ)…'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 Invoke-WebRequest -Uri $url -OutFile $exe -UseBasicParsing
-$sig = Get-AuthenticodeSignature -LiteralPath $exe
-if ($sig.Status -ne 'Valid' -or "$($sig.SignerCertificate.Subject)" -notmatch 'O=Microsoft Corporation') { Remove-Item -LiteralPath $exe -Force; throw 'Fichier téléchargé sans signature valide de Microsoft : supprimé, analyse annulée' }
+if (-not (Test-SignedBy $exe 'Microsoft Corporation')) { Remove-Item -LiteralPath $exe -Force; throw 'Fichier téléchargé sans signature valide de Microsoft : supprimé, analyse annulée' }
 $log = Join-Path $env:SystemRoot 'debug\msert.log'
 Write-Host '2/3 Analyse et suppression des menaces (10 à 30 minutes, le poste reste utilisable)…'
 # Journal précédent mis de côté : le verdict ne vient que de cette analyse.
@@ -13282,7 +13293,17 @@ function Show-StartupManager {
     '{0} désactivé(s), {1} réactivé(s) · effet à la prochaine ouverture de session' -f $off.Count, $on.Count
 }
 
-$DiskCleanMinGainGB = 0.05   # en dessous : rien n'a vraiment été libéré
+# Résultat annoncé d'un nettoyage (en Go). Échec seulement si presque rien n'est parti d'un nettoyage assez gros pour
+# être mesuré : sous 0,2 Go, les écritures normales de Windows pendant l'opération faussent la comparaison.
+$DiskCleanMeasurableGB = 0.2
+function Get-CleanupVerdict([double]$Gain, [double]$Expected) {
+    $size = { param($g) if ($g -lt 1) { '{0:N0} Mo' -f ([math]::Max(0, $g) * 1024) } else { '{0:N1} Go' -f $g } }
+    if ($Expected -lt $DiskCleanMeasurableGB) { return @{ Ok = $true; Text = "nettoyage fait ($(& $size $Expected) prévus)" } }
+    if ($Gain -lt $Expected / 20) { return @{ Ok = $false; Text = "presque rien n'a été libéré ($(& $size $Gain) sur $(& $size $Expected) prévus) : fichiers en cours d'utilisation (fermer les programmes, ou redémarrer puis relancer)" } }
+    if ($Gain -lt $Expected / 2) { return @{ Ok = $true; Text = "$(& $size $Gain) libérés sur $(& $size $Expected) prévus (le reste est en cours d'utilisation : redémarrer puis relancer)" } }
+    @{ Ok = $true; Text = "$(& $size $Gain) libérés" }
+}
+
 function Invoke-DiskCleanup {
     $items = @(Invoke-InBackground -Functions 'Get-DiskItems', 'Get-FolderSize' -Variables @{} -Script { Get-DiskItems } | Where-Object { $_.Cleanable -and $_.Size -gt 10MB } | Sort-Object Size -Descending)
     if (-not $items.Count) { return 'Rien à nettoyer' }
@@ -13319,9 +13340,9 @@ function Invoke-DiskCleanup {
     # Succès annoncé seulement si la place a vraiment été libérée (fichiers en cours d'utilisation : rien ne part).
     $expected = ($sel | Measure-Object Size -Sum).Sum / 1GB
     Write-Log ('  Nettoyage : {0:N2} Go libérés sur {1:N2} Go prévus' -f $gain, $expected)
-    if ($gain -lt $DiskCleanMinGainGB) { throw ('rien n''a été libéré ({0:N1} Go prévus) : fichiers en cours d''utilisation (fermer les programmes, ou redémarrer puis relancer)' -f $expected) }
-    if ($gain -lt $expected / 2) { return '{0:N1} Go libérés sur {1:N1} Go prévus (le reste est en cours d''utilisation : redémarrer puis relancer)' -f $gain, $expected }
-    '{0:N1} Go libérés' -f $gain
+    $verdict = Get-CleanupVerdict $gain $expected
+    if (-not $verdict.Ok) { throw $verdict.Text }
+    $verdict.Text
 }
 
 #region Corrections : tout corriger, tout arrêter, nouvelle analyse groupée, espaces réutilisés, compte rendu de séance
@@ -16035,9 +16056,18 @@ $($parts -join "`n")
     $file = Join-Path $SheetDir ('Fiche_{0}_{1:yyyyMMdd_HHmm}.html' -f $env:COMPUTERNAME, $now)
     [IO.File]::WriteAllText($file, (ConvertTo-BrandHtml $html), (New-Object Text.UTF8Encoding $true))
     Write-Log "Fiche d'intervention : $file ($($journal.Count) action(s) du journal)."
-    try { $null = Export-MesCoursSheet $info $journal $changes $busy (Split-Path -Leaf $file) $now }
+    $script:MesCoursFiles = @()
+    try { $script:MesCoursFiles = @(Export-MesCoursSheet $info $journal $changes $busy (Split-Path -Leaf $file) $now) }
     catch { Write-Log "Fiche pour Mes cours non créée : $($_.Exception.Message)" 'WARN' }
     $file
+}
+
+# Message de fin d'écriture : dit où est vraiment la fiche (clé branchée ou non, écriture refusée).
+function Get-FicheToast([string[]]$Files, [string[]]$KeyDirs) {
+    if (-not $Files.Count) { return @{ Text = 'Fiche pour Mes cours non créée (voir le journal)'; Kind = 'err' } }
+    $onKey = @($Files | Where-Object { $d = Split-Path -Parent $_; $KeyDirs -contains $d }).Count
+    if ($onKey) { return @{ Text = 'Fiche pour Mes cours enregistrée (dossier Fiches de la clé)'; Kind = 'ok' } }
+    @{ Text = 'Fiche pour Mes cours gardée sur ce poste (pas écrite sur une clé)'; Kind = 'warn' }
 }
 
 # Fiche pour le logiciel « Mes cours » (rapports d'intervention) : un fichier texte qu'il importe comme un inventaire
@@ -16103,11 +16133,12 @@ function Export-MesCoursSheet($Info, $Journal, $Changes, $Busy, [string]$HtmlNam
             New-Item -ItemType Directory -Path $dir -Force -ErrorAction Stop | Out-Null
             # Fiches du même poste écrites plus tôt dans la journée : remplacées (le journal est cumulé, la dernière
             # fiche contient tout). Mes cours ne propose ainsi qu'une fiche par poste et par jour.
+            # Nouvelle fiche écrite d'abord : si l'écriture échoue (clé pleine ou retirée), l'ancienne reste.
+            $f = Join-Path $dir $name
+            [IO.File]::WriteAllText($f, ($lines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $true))
             foreach ($old in Get-ChildItem -LiteralPath $dir -Filter ('{0}-XPhare-{1:yyyyMMdd}-*.txt' -f $env:COMPUTERNAME, $Now) -File -ErrorAction SilentlyContinue) {
                 if ($old.Name -ne $name) { Remove-Item -LiteralPath $old.FullName -Force -ErrorAction SilentlyContinue }
             }
-            $f = Join-Path $dir $name
-            [IO.File]::WriteAllText($f, ($lines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $true))
             $written += $f
         }
         catch { Write-Log "  Fiche pour Mes cours non écrite dans $dir : $($_.Exception.Message)" 'WARN' }
@@ -18894,6 +18925,9 @@ function Get-DiskTrendRow {
     $pts = @(Import-Csv -LiteralPath $DiskMeasureFile -Delimiter ';' -Encoding UTF8 -ErrorAction SilentlyContinue | ForEach-Object {
         $v = 0.0
         if ($_.Date -match '^\d{4}-' -and [double]::TryParse("$($_.LibreGo)", [Globalization.NumberStyles]::Float, $inv, [ref]$v)) { [pscustomobject]@{ Date = [datetime]$_.Date; Free = $v } } })
+    # Place libre actuelle ajoutée (pas écrite) : la prévision ne part plus d'une mesure vieille de plusieurs jours.
+    $cur = try { (New-Object IO.DriveInfo $env:SystemDrive).AvailableFreeSpace / 1GB } catch { $null }
+    if ($pts.Count -and $null -ne $cur) { $pts += [pscustomobject]@{ Date = (Get-Date); Free = [math]::Round($cur, 1) } }
     $t = Measure-DiskTrend $pts (Get-Date)
     $label = "Évolution de la place libre ($env:SystemDrive)"
     if (-not $t) { return New-DiagRow $label 'ok' 'Pas encore assez de mesures (une par visite, 3 jours d''écart au moins)' $null 'tendance-disque' }
@@ -19566,6 +19600,21 @@ function Invoke-SelfTest {
         [void](New-DiagListCard $run)
         if (@($run.ListTimes).Count -ne 1 -or "$($run.ListTimes[0].Run.Text)" -notmatch 'en cours') { throw 'durée en cours non retrouvée dans la liste' }
     }
+    & $step 'Nettoyage, prévision du disque, éditeurs, message de la fiche' {
+        foreach ($c in @(@(0.0, 0.03, $true), @(-0.1, 0.1, $true), @(0.0, 2.0, $false), @(-0.5, 4.0, $false), @(0.6, 2.0, $true), @(1.9, 2.0, $true))) {
+            $v = Get-CleanupVerdict $c[0] $c[1]; if ($v.Ok -ne $c[2]) { throw "nettoyage $($c[0]) / $($c[1]) Go : $($v.Text)" }
+        }
+        if ((Get-CleanupVerdict 0.6 2).Text -notmatch 'sur 2,0 Go') { throw 'nettoyage partiel non annoncé' }
+        . ([scriptblock]::Create($SignerCheckScript))
+        $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        if (-not (Test-SignedBy $ps 'Microsoft Corporation')) { throw 'éditeur Microsoft non reconnu' }
+        foreach ($o in 'Microsoft', 'Microsoft Corp', 'Corporation', 'HP Inc.') { if (Test-SignedBy $ps $o) { throw "éditeur accepté à tort : $o" } }
+        foreach ($s in (Get-HpiaPrepareScript @{ Exe = 'C:\SWSetup\HPIA\HPImageAssistant.exe'; Protected = $false }), (Get-HpiaPrepareScript @{ Download = $true; Protected = $false }), $SafetyScannerScript) {
+            $err = $null; [void][Management.Automation.Language.Parser]::ParseInput($s, [ref]$null, [ref]$err); if (@($err).Count) { throw "script administrateur invalide : $($err[0].Message)" }
+            if ($s -notmatch 'function Test-SignedBy') { throw 'contrôle d''éditeur absent d''un script administrateur' }
+        }
+        if ((Get-FicheToast @() @('E:\F')).Kind -ne 'err' -or (Get-FicheToast @('C:\F\a.txt') @('E:\F')).Kind -ne 'warn' -or (Get-FicheToast @('C:\F\a.txt', 'E:\F\a.txt') @('E:\F')).Kind -ne 'ok') { throw 'message de la fiche inexact' }
+    }
     & $step 'Fiche : infos du poste lues à côté, identiques à la lecture directe' {
         $bg = Invoke-InBackground -Functions 'Get-PosteInfo', 'Get-BitLockerState' -Variables @{ IsAdmin = $IsAdmin } -Script { Get-PosteInfo }
         if ($bg -isnot [Collections.Specialized.OrderedDictionary]) { throw "résultat inattendu ($(if ($bg) { $bg.GetType().Name } else { 'vide' }))" }
@@ -19804,6 +19853,31 @@ $script:ElevatedError = $null
         Update-UI; $ContentScroll.ScrollToTop(); Update-UI
         Save-WindowImage (Join-Path $LogDir "AutoTest_$($Stamp)_controle.png")
         Write-Log "Autotest : $($CheckLabel.ToLower()), score $(Get-HealthScore (@($script:LastChecks) + @($script:LastAlerts))) / 100"
+    }
+    & $step 'Fin de panier : contrôle affiché d''abord, fiche écrite ensuite' {
+        # Dossiers de la fiche déviés vers un dossier d'essai : rien n'est écrit dans les vraies fiches ni sur une clé.
+        $saved = @{ Sheet = $script:SheetDir; Key = $script:FicheKeyDir; Fn = (Get-Item function:Get-KeyFicheDirs).ScriptBlock }
+        $tmp = Join-Path $env:TEMP ('XPhare_essai_fiche_' + [guid]::NewGuid().ToString('N'))
+        try {
+            $script:SheetDir = $tmp; $script:FicheKeyDir = $tmp
+            Set-Item function:script:Get-KeyFicheDirs { @() }
+            $script:AutoFiche = $true
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            Complete-Check $script:LastChecks $script:CheckToken
+            $shown = $sw.ElapsedMilliseconds
+            if (Test-Path -LiteralPath $tmp) { throw 'fiche écrite avant l''affichage du contrôle' }
+            if (-not $ContentPanel.Children.Count) { throw 'contrôle non affiché' }
+            Wait-Ui -State @{ Dir = $tmp; Until = (Get-Date).AddSeconds(60) } -Until { param($s) @(Get-ChildItem -LiteralPath $s.Dir -Filter '*-XPhare-*.txt' -ErrorAction SilentlyContinue).Count -or (Get-Date) -gt $s.Until } -Ms 200
+            if (-not @(Get-ChildItem -LiteralPath $tmp -Filter '*-XPhare-*.txt' -ErrorAction SilentlyContinue).Count) { throw 'fiche non écrite en 60 secondes' }
+            Wait-Ui -State @{ Until = (Get-Date).AddMilliseconds(800) } -Until { param($s) (Get-Date) -gt $s.Until }
+            Write-Log "Autotest : contrôle affiché en $shown ms, fiche écrite après $($sw.ElapsedMilliseconds) ms"
+        }
+        finally {
+            $script:SheetDir = $saved.Sheet; $script:FicheKeyDir = $saved.Key
+            Set-Item function:script:Get-KeyFicheDirs $saved.Fn
+            $script:AutoFiche = $false
+            Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
     }
     & $step 'Vue Serveur (vue d''ensemble, consoles, surveillance de nuit)' {
         # Affichée directement (le nœud n'existe que sur un serveur) ; attente de la vue d'ensemble, puis image.
@@ -21815,7 +21889,11 @@ function Complete-Check($checks, $token) {
     if ($script:AutoFiche) {
         $script:AutoFiche = $false
         [void]$Window.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::ApplicationIdle, [Action]{
-            try { $null = Export-InterventionSheet; Show-Toast 'Fiche pour Mes cours enregistrée (dossier Fiches de la clé)' 'ok' }
+            try {
+                $null = Export-InterventionSheet
+                $ficheMsg = Get-FicheToast $script:MesCoursFiles (@(Get-KeyFicheDirs) + @(if (Test-ToolOnKey) { $FicheKeyDir }))
+                Show-Toast $ficheMsg.Text $ficheMsg.Kind
+            }
             catch { Write-Log "Fiche pour Mes cours non créée : $($_.Exception.Message)" 'WARN'; Show-Toast 'Fiche pour Mes cours non créée (voir le journal)' 'err' }
         })
     }

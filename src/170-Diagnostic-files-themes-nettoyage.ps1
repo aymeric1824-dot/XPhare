@@ -383,7 +383,17 @@ function Show-StartupManager {
     '{0} désactivé(s), {1} réactivé(s) · effet à la prochaine ouverture de session' -f $off.Count, $on.Count
 }
 
-$DiskCleanMinGainGB = 0.05   # en dessous : rien n'a vraiment été libéré
+# Résultat annoncé d'un nettoyage (en Go). Échec seulement si presque rien n'est parti d'un nettoyage assez gros pour
+# être mesuré : sous 0,2 Go, les écritures normales de Windows pendant l'opération faussent la comparaison.
+$DiskCleanMeasurableGB = 0.2
+function Get-CleanupVerdict([double]$Gain, [double]$Expected) {
+    $size = { param($g) if ($g -lt 1) { '{0:N0} Mo' -f ([math]::Max(0, $g) * 1024) } else { '{0:N1} Go' -f $g } }
+    if ($Expected -lt $DiskCleanMeasurableGB) { return @{ Ok = $true; Text = "nettoyage fait ($(& $size $Expected) prévus)" } }
+    if ($Gain -lt $Expected / 20) { return @{ Ok = $false; Text = "presque rien n'a été libéré ($(& $size $Gain) sur $(& $size $Expected) prévus) : fichiers en cours d'utilisation (fermer les programmes, ou redémarrer puis relancer)" } }
+    if ($Gain -lt $Expected / 2) { return @{ Ok = $true; Text = "$(& $size $Gain) libérés sur $(& $size $Expected) prévus (le reste est en cours d'utilisation : redémarrer puis relancer)" } }
+    @{ Ok = $true; Text = "$(& $size $Gain) libérés" }
+}
+
 function Invoke-DiskCleanup {
     $items = @(Invoke-InBackground -Functions 'Get-DiskItems', 'Get-FolderSize' -Variables @{} -Script { Get-DiskItems } | Where-Object { $_.Cleanable -and $_.Size -gt 10MB } | Sort-Object Size -Descending)
     if (-not $items.Count) { return 'Rien à nettoyer' }
@@ -420,8 +430,8 @@ function Invoke-DiskCleanup {
     # Succès annoncé seulement si la place a vraiment été libérée (fichiers en cours d'utilisation : rien ne part).
     $expected = ($sel | Measure-Object Size -Sum).Sum / 1GB
     Write-Log ('  Nettoyage : {0:N2} Go libérés sur {1:N2} Go prévus' -f $gain, $expected)
-    if ($gain -lt $DiskCleanMinGainGB) { throw ('rien n''a été libéré ({0:N1} Go prévus) : fichiers en cours d''utilisation (fermer les programmes, ou redémarrer puis relancer)' -f $expected) }
-    if ($gain -lt $expected / 2) { return '{0:N1} Go libérés sur {1:N1} Go prévus (le reste est en cours d''utilisation : redémarrer puis relancer)' -f $gain, $expected }
-    '{0:N1} Go libérés' -f $gain
+    $verdict = Get-CleanupVerdict $gain $expected
+    if (-not $verdict.Ok) { throw $verdict.Text }
+    $verdict.Text
 }
 

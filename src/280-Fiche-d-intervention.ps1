@@ -234,9 +234,18 @@ $($parts -join "`n")
     $file = Join-Path $SheetDir ('Fiche_{0}_{1:yyyyMMdd_HHmm}.html' -f $env:COMPUTERNAME, $now)
     [IO.File]::WriteAllText($file, (ConvertTo-BrandHtml $html), (New-Object Text.UTF8Encoding $true))
     Write-Log "Fiche d'intervention : $file ($($journal.Count) action(s) du journal)."
-    try { $null = Export-MesCoursSheet $info $journal $changes $busy (Split-Path -Leaf $file) $now }
+    $script:MesCoursFiles = @()
+    try { $script:MesCoursFiles = @(Export-MesCoursSheet $info $journal $changes $busy (Split-Path -Leaf $file) $now) }
     catch { Write-Log "Fiche pour Mes cours non créée : $($_.Exception.Message)" 'WARN' }
     $file
+}
+
+# Message de fin d'écriture : dit où est vraiment la fiche (clé branchée ou non, écriture refusée).
+function Get-FicheToast([string[]]$Files, [string[]]$KeyDirs) {
+    if (-not $Files.Count) { return @{ Text = 'Fiche pour Mes cours non créée (voir le journal)'; Kind = 'err' } }
+    $onKey = @($Files | Where-Object { $d = Split-Path -Parent $_; $KeyDirs -contains $d }).Count
+    if ($onKey) { return @{ Text = 'Fiche pour Mes cours enregistrée (dossier Fiches de la clé)'; Kind = 'ok' } }
+    @{ Text = 'Fiche pour Mes cours gardée sur ce poste (pas écrite sur une clé)'; Kind = 'warn' }
 }
 
 # Fiche pour le logiciel « Mes cours » (rapports d'intervention) : un fichier texte qu'il importe comme un inventaire
@@ -302,11 +311,12 @@ function Export-MesCoursSheet($Info, $Journal, $Changes, $Busy, [string]$HtmlNam
             New-Item -ItemType Directory -Path $dir -Force -ErrorAction Stop | Out-Null
             # Fiches du même poste écrites plus tôt dans la journée : remplacées (le journal est cumulé, la dernière
             # fiche contient tout). Mes cours ne propose ainsi qu'une fiche par poste et par jour.
+            # Nouvelle fiche écrite d'abord : si l'écriture échoue (clé pleine ou retirée), l'ancienne reste.
+            $f = Join-Path $dir $name
+            [IO.File]::WriteAllText($f, ($lines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $true))
             foreach ($old in Get-ChildItem -LiteralPath $dir -Filter ('{0}-XPhare-{1:yyyyMMdd}-*.txt' -f $env:COMPUTERNAME, $Now) -File -ErrorAction SilentlyContinue) {
                 if ($old.Name -ne $name) { Remove-Item -LiteralPath $old.FullName -Force -ErrorAction SilentlyContinue }
             }
-            $f = Join-Path $dir $name
-            [IO.File]::WriteAllText($f, ($lines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $true))
             $written += $f
         }
         catch { Write-Log "  Fiche pour Mes cours non écrite dans $dir : $($_.Exception.Message)" 'WARN' }

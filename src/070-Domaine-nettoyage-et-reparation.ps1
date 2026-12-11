@@ -307,12 +307,12 @@ $HpiaPageUrl = 'https://ftp.ext.hp.com/pub/caps-softpaq/cmit/HPIA.html'
 # de la signature HP. Définit $exe, le programme à lancer.
 function Get-HpiaPrepareScript($Tool) {
     $check = @'
-$sig = Get-AuthenticodeSignature -LiteralPath $exe
-if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=HP Inc') { throw "HP Image Assistant refusé : signature HP absente ou invalide ($exe)" }
+if (-not (Test-SignedBy $exe 'HP Inc.', 'HP Inc')) { throw "HP Image Assistant refusé : signature HP absente ou invalide ($exe)" }
 '@
     # Dossier administrateur dans tous les cas : HP Image Assistant y télécharge ses mises à jour (Softpaqs).
     $lines = @(
         $AdminDirScript
+        $SignerCheckScript
         "`$safe = $(ConvertTo-PsLiteral $HpiaSafeDir)"
         'New-Item -ItemType Directory -Path $safe -Force | Out-Null   # droits hérités du dossier administrateur'
     )
@@ -345,7 +345,8 @@ Invoke-WebRequest -Uri `$links[0].Value -OutFile `$exe -UseBasicParsing -Timeout
         # Dossier copié depuis un emplacement modifiable par tous : ses bibliothèques (DLL) sont chargées en
         # administrateur, chacune doit avoir une signature valide (le paquet hp-hpia-*.exe, lui, est signé HP).
         $lines += @'
-$bad = @(Get-ChildItem -LiteralPath $tool -Recurse -File -Include *.exe, *.dll | Where-Object { (Get-AuthenticodeSignature -LiteralPath $_.FullName).Status -ne 'Valid' } | ForEach-Object Name)
+# (-Include est ignoré avec -LiteralPath : les .json et .txt, jamais signés, faisaient refuser l'outil à tort.)
+$bad = @(Get-ChildItem -LiteralPath $tool -Recurse -File | Where-Object { $_.Extension -in '.exe', '.dll' -and (Get-AuthenticodeSignature -LiteralPath $_.FullName).Status -ne 'Valid' } | ForEach-Object Name)
 if ($bad.Count) { throw "HP Image Assistant refusé : fichier(s) sans signature valide ($(($bad | Select-Object -First 3) -join ', ')). Déposer plutôt le paquet hp-hpia-*.exe dans le dossier de l'outil" }
 '@
     }

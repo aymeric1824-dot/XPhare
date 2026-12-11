@@ -340,6 +340,17 @@ if (-not (Test-Path -LiteralPath `$adm)) {
 if ((Get-Acl -LiteralPath `$adm).GetOwner([Security.Principal.SecurityIdentifier]).Value -notin 'S-1-5-32-544', 'S-1-5-18') { throw "Dossier `$adm non sécurisé : opération annulée" }
 "@
 
+# Éditeur d'un fichier signé, pour les scripts administrateur qui téléchargent : signature valide et organisation (O=)
+# exactement égale à l'un des noms attendus. « Contient » laissait passer un nom plus long (« HP Incorporated… »).
+$SignerCheckScript = @'
+function Test-SignedBy([string]$File, [string[]]$Org) {
+    $s = Get-AuthenticodeSignature -LiteralPath $File
+    if ($s.Status -ne 'Valid' -or -not $s.SignerCertificate) { return $false }
+    $o = @($s.SignerCertificate.SubjectName.Format($true) -split '\r?\n' | Where-Object { $_ -match '^O=' } | ForEach-Object { $_.Substring(2).Trim().Trim('"') })
+    $o.Count -eq 1 -and $Org -contains $o[0]
+}
+'@
+
 # Fichier d'échange avec un processus élevé (compte administrateur éventuellement différent).
 # Nom unique : plusieurs actions peuvent tourner en même temps.
 function Get-ResultFile([string]$Name) {

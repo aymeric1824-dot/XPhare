@@ -2,8 +2,8 @@
 # Liste : $WebApps (configuration, avant le catalogue).
 # winget absent (poste neuf avant la mise à jour du Store) : téléchargement direct chez l'éditeur, signature vérifiée.
 $WebDirect = @{
-    'Google.Chrome'      = @{ Url = 'https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi'; File = 'chrome.msi'; Signer = 'O=Google LLC' }
-    'Mozilla.Firefox.fr' = @{ Url = 'https://download.mozilla.org/?product=firefox-msi-latest-ssl&os=win64&lang=fr'; File = 'firefox.msi'; Signer = 'O=Mozilla Corporation' }
+    'Google.Chrome'      = @{ Url = 'https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi'; File = 'chrome.msi'; Signer = 'Google LLC' }
+    'Mozilla.Firefox.fr' = @{ Url = 'https://download.mozilla.org/?product=firefox-msi-latest-ssl&os=win64&lang=fr'; File = 'firefox.msi'; Signer = 'Mozilla Corporation' }
 }
 $OfficeSetupUrl = 'https://officecdn.microsoft.com/pr/wsus/setup.exe'   # Office Deployment Tool, signé Microsoft
 $OfficeApps = [ordered]@{ Word = 'Word'; Excel = 'Excel'; PowerPoint = 'PowerPoint'; Outlook = 'Outlook (classique)'; OneNote = 'OneNote'; OneDrive = 'OneDrive'; Access = 'Access' }
@@ -24,11 +24,11 @@ function Install-WebApp([string]$Id) {
 if (-not `$wg) {
     Write-Host 'winget absent : téléchargement direct chez l''éditeur.' -ForegroundColor Yellow
 $AdminDirScript
+$SignerCheckScript
     `$f = Join-Path `$adm $(ConvertTo-PsLiteral $d.File)
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     Invoke-WebRequest -Uri $(ConvertTo-PsLiteral $d.Url) -OutFile `$f -UseBasicParsing
-    `$sig = Get-AuthenticodeSignature -LiteralPath `$f
-    if (`$sig.Status -ne 'Valid' -or `$sig.SignerCertificate.Subject -notmatch $(ConvertTo-PsLiteral ([regex]::Escape($d.Signer)))) { Remove-Item -LiteralPath `$f -Force; throw "Fichier téléchargé refusé : signature de l'éditeur absente ou invalide" }
+    if (-not (Test-SignedBy `$f $(ConvertTo-PsLiteral $d.Signer))) { Remove-Item -LiteralPath `$f -Force; throw "Fichier téléchargé refusé : signature de l'éditeur absente ou invalide" }
     for (`$try = 0; `$try -lt 3; `$try++) {
         Wait-Msi
         `$p = Start-Process msiexec.exe -ArgumentList "/i ```"`$f```" /qn /norestart" -Wait -PassThru
@@ -137,14 +137,14 @@ $(if ($Prep.RemoveOthers) { "  <RemoveMSI />`r`n" })  <Display Level="None" Acce
     $code = Invoke-Elevated @"
 `$Host.UI.RawUI.WindowTitle = 'XPhare · Microsoft 365'
 $AdminDirScript
+$SignerCheckScript
 `$dir = Join-Path `$adm 'Office'
 New-Item -ItemType Directory -Path `$dir -Force | Out-Null
 `$setup = Join-Path `$dir 'setup.exe'
 Write-Host ''; Write-Host '1/3  Outil de déploiement Office (Microsoft)' -ForegroundColor Yellow
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 Invoke-WebRequest -Uri $(ConvertTo-PsLiteral $OfficeSetupUrl) -OutFile `$setup -UseBasicParsing
-`$sig = Get-AuthenticodeSignature -LiteralPath `$setup
-if (`$sig.Status -ne 'Valid' -or `$sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { Remove-Item -LiteralPath `$setup -Force; throw "Outil Office refusé : signature Microsoft absente ou invalide" }
+if (-not (Test-SignedBy `$setup 'Microsoft Corporation')) { Remove-Item -LiteralPath `$setup -Force; throw "Outil Office refusé : signature Microsoft absente ou invalide" }
 Set-Content -LiteralPath (Join-Path `$dir 'config.xml') -Value $(ConvertTo-PsLiteral $xml) -Encoding UTF8
 Write-Host ''; Write-Host 'Téléchargement de Microsoft 365 (avant de retirer quoi que ce soit)' -ForegroundColor Yellow
 `$p = Start-Process `$setup -ArgumentList '/download config.xml' -WorkingDirectory `$dir -Wait -PassThru

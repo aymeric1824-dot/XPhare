@@ -375,6 +375,21 @@ function Invoke-SelfTest {
         [void](New-DiagListCard $run)
         if (@($run.ListTimes).Count -ne 1 -or "$($run.ListTimes[0].Run.Text)" -notmatch 'en cours') { throw 'durée en cours non retrouvée dans la liste' }
     }
+    & $step 'Nettoyage, prévision du disque, éditeurs, message de la fiche' {
+        foreach ($c in @(@(0.0, 0.03, $true), @(-0.1, 0.1, $true), @(0.0, 2.0, $false), @(-0.5, 4.0, $false), @(0.6, 2.0, $true), @(1.9, 2.0, $true))) {
+            $v = Get-CleanupVerdict $c[0] $c[1]; if ($v.Ok -ne $c[2]) { throw "nettoyage $($c[0]) / $($c[1]) Go : $($v.Text)" }
+        }
+        if ((Get-CleanupVerdict 0.6 2).Text -notmatch 'sur 2,0 Go') { throw 'nettoyage partiel non annoncé' }
+        . ([scriptblock]::Create($SignerCheckScript))
+        $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        if (-not (Test-SignedBy $ps 'Microsoft Corporation')) { throw 'éditeur Microsoft non reconnu' }
+        foreach ($o in 'Microsoft', 'Microsoft Corp', 'Corporation', 'HP Inc.') { if (Test-SignedBy $ps $o) { throw "éditeur accepté à tort : $o" } }
+        foreach ($s in (Get-HpiaPrepareScript @{ Exe = 'C:\SWSetup\HPIA\HPImageAssistant.exe'; Protected = $false }), (Get-HpiaPrepareScript @{ Download = $true; Protected = $false }), $SafetyScannerScript) {
+            $err = $null; [void][Management.Automation.Language.Parser]::ParseInput($s, [ref]$null, [ref]$err); if (@($err).Count) { throw "script administrateur invalide : $($err[0].Message)" }
+            if ($s -notmatch 'function Test-SignedBy') { throw 'contrôle d''éditeur absent d''un script administrateur' }
+        }
+        if ((Get-FicheToast @() @('E:\F')).Kind -ne 'err' -or (Get-FicheToast @('C:\F\a.txt') @('E:\F')).Kind -ne 'warn' -or (Get-FicheToast @('C:\F\a.txt', 'E:\F\a.txt') @('E:\F')).Kind -ne 'ok') { throw 'message de la fiche inexact' }
+    }
     & $step 'Fiche : infos du poste lues à côté, identiques à la lecture directe' {
         $bg = Invoke-InBackground -Functions 'Get-PosteInfo', 'Get-BitLockerState' -Variables @{ IsAdmin = $IsAdmin } -Script { Get-PosteInfo }
         if ($bg -isnot [Collections.Specialized.OrderedDictionary]) { throw "résultat inattendu ($(if ($bg) { $bg.GetType().Name } else { 'vide' }))" }
@@ -613,6 +628,31 @@ $script:ElevatedError = $null
         Update-UI; $ContentScroll.ScrollToTop(); Update-UI
         Save-WindowImage (Join-Path $LogDir "AutoTest_$($Stamp)_controle.png")
         Write-Log "Autotest : $($CheckLabel.ToLower()), score $(Get-HealthScore (@($script:LastChecks) + @($script:LastAlerts))) / 100"
+    }
+    & $step 'Fin de panier : contrôle affiché d''abord, fiche écrite ensuite' {
+        # Dossiers de la fiche déviés vers un dossier d'essai : rien n'est écrit dans les vraies fiches ni sur une clé.
+        $saved = @{ Sheet = $script:SheetDir; Key = $script:FicheKeyDir; Fn = (Get-Item function:Get-KeyFicheDirs).ScriptBlock }
+        $tmp = Join-Path $env:TEMP ('XPhare_essai_fiche_' + [guid]::NewGuid().ToString('N'))
+        try {
+            $script:SheetDir = $tmp; $script:FicheKeyDir = $tmp
+            Set-Item function:script:Get-KeyFicheDirs { @() }
+            $script:AutoFiche = $true
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            Complete-Check $script:LastChecks $script:CheckToken
+            $shown = $sw.ElapsedMilliseconds
+            if (Test-Path -LiteralPath $tmp) { throw 'fiche écrite avant l''affichage du contrôle' }
+            if (-not $ContentPanel.Children.Count) { throw 'contrôle non affiché' }
+            Wait-Ui -State @{ Dir = $tmp; Until = (Get-Date).AddSeconds(60) } -Until { param($s) @(Get-ChildItem -LiteralPath $s.Dir -Filter '*-XPhare-*.txt' -ErrorAction SilentlyContinue).Count -or (Get-Date) -gt $s.Until } -Ms 200
+            if (-not @(Get-ChildItem -LiteralPath $tmp -Filter '*-XPhare-*.txt' -ErrorAction SilentlyContinue).Count) { throw 'fiche non écrite en 60 secondes' }
+            Wait-Ui -State @{ Until = (Get-Date).AddMilliseconds(800) } -Until { param($s) (Get-Date) -gt $s.Until }
+            Write-Log "Autotest : contrôle affiché en $shown ms, fiche écrite après $($sw.ElapsedMilliseconds) ms"
+        }
+        finally {
+            $script:SheetDir = $saved.Sheet; $script:FicheKeyDir = $saved.Key
+            Set-Item function:script:Get-KeyFicheDirs $saved.Fn
+            $script:AutoFiche = $false
+            Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
     }
     & $step 'Vue Serveur (vue d''ensemble, consoles, surveillance de nuit)' {
         # Affichée directement (le nœud n'existe que sur un serveur) ; attente de la vue d'ensemble, puis image.

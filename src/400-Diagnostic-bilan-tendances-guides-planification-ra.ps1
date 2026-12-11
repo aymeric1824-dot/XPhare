@@ -151,6 +151,9 @@ function Get-DiskTrendRow {
     $pts = @(Import-Csv -LiteralPath $DiskMeasureFile -Delimiter ';' -Encoding UTF8 -ErrorAction SilentlyContinue | ForEach-Object {
         $v = 0.0
         if ($_.Date -match '^\d{4}-' -and [double]::TryParse("$($_.LibreGo)", [Globalization.NumberStyles]::Float, $inv, [ref]$v)) { [pscustomobject]@{ Date = [datetime]$_.Date; Free = $v } } })
+    # Place libre actuelle ajoutée (pas écrite) : la prévision ne part plus d'une mesure vieille de plusieurs jours.
+    $cur = try { (New-Object IO.DriveInfo $env:SystemDrive).AvailableFreeSpace / 1GB } catch { $null }
+    if ($pts.Count -and $null -ne $cur) { $pts += [pscustomobject]@{ Date = (Get-Date); Free = [math]::Round($cur, 1) } }
     $t = Measure-DiskTrend $pts (Get-Date)
     $label = "Évolution de la place libre ($env:SystemDrive)"
     if (-not $t) { return New-DiagRow $label 'ok' 'Pas encore assez de mesures (une par visite, 3 jours d''écart au moins)' $null 'tendance-disque' }

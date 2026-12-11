@@ -230,7 +230,11 @@ function Complete-Check($checks, $token) {
     if ($script:AutoFiche) {
         $script:AutoFiche = $false
         [void]$Window.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::ApplicationIdle, [Action]{
-            try { $null = Export-InterventionSheet; Show-Toast 'Fiche pour Mes cours enregistrée (dossier Fiches de la clé)' 'ok' }
+            try {
+                $null = Export-InterventionSheet
+                $ficheMsg = Get-FicheToast $script:MesCoursFiles (@(Get-KeyFicheDirs) + @(if (Test-ToolOnKey) { $FicheKeyDir }))
+                Show-Toast $ficheMsg.Text $ficheMsg.Kind
+            }
             catch { Write-Log "Fiche pour Mes cours non créée : $($_.Exception.Message)" 'WARN'; Show-Toast 'Fiche pour Mes cours non créée (voir le journal)' 'err' }
         })
     }
