@@ -346,7 +346,7 @@ $Window.Add_ContentRendered({
     try { Invoke-ShareUpdateCheck } catch { Write-Log "Mise à jour depuis le dossier commun non vérifiée : $($_.Exception.Message)" 'WARN' }
     # Version plus récente publiée en ligne (GitHub) : au plus une vérification par jour, installation en un clic.
     try { Invoke-OnlineUpdateCheck } catch { Write-Log "Mise à jour en ligne non vérifiée : $($_.Exception.Message)" 'WARN' }
-    try { Save-DiskMeasure } catch { }
+    try { Save-DiskMeasure } catch { Write-Log "Mesure de la place libre non enregistrée : $($_.Exception.Message)" 'WARN' }
     # Mesures de départ de l'intervention (avant / après du rapport) : prises une fois, gardées 24 h.
     try { Save-SessionBaseline } catch { Write-Log "Mesures de départ non prises : $($_.Exception.Message)" 'WARN' }
     # Ce que l'outil sait de ce poste et de ce client (dernier passage, ce qui revient souvent).

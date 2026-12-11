@@ -80,7 +80,7 @@ function Start-ElevatedBasket($AdminItems, $KeepItems, [switch]$RestoreOnly) {
                          Startup = [bool]$script:StartupMode; Round = $script:StartupRound; Loop = [int]$script:LoopRound }
     try {
         New-Item -ItemType Directory -Path $SharedBasketDir -Force -ErrorAction SilentlyContinue | Out-Null
-        [IO.File]::WriteAllText($SharedBasketFile, ($state | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+        Write-StateFile $SharedBasketFile ($state | ConvertTo-Json)
     }
     catch {
         Write-Log "Panier non transmis : $($_.Exception.Message)" 'ERROR'
@@ -158,7 +158,7 @@ function Start-StandardBasket {
     $task = "XPhare_Standard_$([guid]::NewGuid().ToString('N').Substring(0, 8))"
     try {
         New-Item -ItemType Directory -Path $SharedBasketDir -Force -ErrorAction SilentlyContinue | Out-Null
-        [IO.File]::WriteAllText($file, ($state | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+        Write-StateFile $file ($state | ConvertTo-Json)
         Grant-SessionAccess $file   # la fenêtre standard doit pouvoir y écrire « reçu »
         $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$(Get-LaunchPath)`" -Panier `"$file`""
         $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
@@ -244,16 +244,16 @@ function Set-SharedBasketRedo([string[]]$Keys) {
     try {
         $s = Get-Content -LiteralPath $SharedBasketFile -Raw -Encoding UTF8 | ConvertFrom-Json
         $s | Add-Member -NotePropertyName Redo -NotePropertyValue @($Keys) -Force
-        [IO.File]::WriteAllText($SharedBasketFile, ($s | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
-    } catch {}
+        Write-StateFile $SharedBasketFile ($s | ConvertTo-Json)
+    } catch { Write-Log "Panier partagé non mis à jour (l'autre fenêtre peut rester en attente) : $($_.Exception.Message)" 'WARN' }
 }
 
 function Set-SharedBasketStatus([string]$Status) {
     try {
         $s = Get-Content -LiteralPath $SharedBasketFile -Raw -Encoding UTF8 | ConvertFrom-Json
         $s.Status = $Status
-        [IO.File]::WriteAllText($SharedBasketFile, ($s | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
-    } catch {}
+        Write-StateFile $SharedBasketFile ($s | ConvertTo-Json)
+    } catch { Write-Log "Panier partagé non mis à jour (l'autre fenêtre peut rester en attente) : $($_.Exception.Message)" 'WARN' }
 }
 
 # Fin (ou annulation) du panier administrateur : la fenêtre de la session reprend la main.

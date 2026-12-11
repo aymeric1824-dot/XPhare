@@ -214,7 +214,7 @@ function Save-CatalogTable($State) {
     try {
         $text = ConvertTo-CatalogText $State.Doc @(Get-CatalogTableRows $State.Table)
         Copy-Item -LiteralPath $CatalogFile -Destination "$CatalogFile.bak" -Force -ErrorAction Stop
-        [IO.File]::WriteAllText($CatalogFile, $text, (New-Object Text.UTF8Encoding $true))
+        Write-StateFile $CatalogFile $text -Bom
         $State.Doc = Read-CatalogDocument $CatalogFile
         # Lignes relues : chacune retient sa nouvelle place dans le fichier (les ajouts ne sont plus « nouveaux »).
         $State.Table.Rows.Clear()

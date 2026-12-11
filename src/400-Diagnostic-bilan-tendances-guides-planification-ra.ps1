@@ -87,7 +87,7 @@ function Get-DiagHistoryRows {
 # Visits (visites où il a été analysé), Bad (en défaut), Streak (visites en défaut d'affilée jusqu'à la dernière), Since.
 function Measure-LabelTrend($Rows, [string]$Theme, [string]$Label, [datetime]$Now, [int]$Last = 5) {
     $limit = $Now.AddHours(-12)
-    $days = @($Rows | Where-Object { $_.Theme -eq $Theme -and [datetime]$_.Date -lt $limit } | Group-Object { $_.Date.Substring(0, 10) } | Sort-Object Name | Select-Object -Last $Last)
+    $days = @($Rows | Where-Object { $_.Theme -eq $Theme -and [datetime]$_.Date -lt $limit } | Group-Object { $_.Date.Substring(0, 10) } | Sort-Object Name | Select-Object -Last $Last)   # controle-ok : lignes déjà filtrées (Get-DiagHistoryRows, journal)
     $states = New-Object System.Collections.ArrayList
     foreach ($d in $days) {
         $lastDate = ($d.Group | Sort-Object Date | Select-Object -Last 1).Date
@@ -165,7 +165,7 @@ function Get-DiskTrendRow {
 # --- Points laissés en suspens à la visite précédente (plus de 12 h) : thème non encore relancé dans cette session.
 function Select-LastVisitIssues($Rows, [datetime]$Now) {
     $limit = $Now.AddHours(-12)
-    foreach ($g in @($Rows | Where-Object { [datetime]$_.Date -lt $limit } | Group-Object Theme)) {
+    foreach ($g in @($Rows | Where-Object { [datetime]$_.Date -lt $limit } | Group-Object Theme)) {   # controle-ok : lignes déjà filtrées (Get-DiagHistoryRows, journal)
         $last = ($g.Group | Sort-Object Date | Select-Object -Last 1).Date
         foreach ($r in $g.Group | Where-Object { $_.Date -eq $last -and $_.State -ne 'ok' }) {
             [pscustomobject]@{ Theme = $g.Name; Label = $r.Label; State = $r.State; Detail = $r.Detail; Date = [datetime]$last }
@@ -399,7 +399,7 @@ th{background:#f6f6f8} .c{display:inline-block;border-radius:9px;padding:1px 8px
     [void]$sb.Append('<h2>Ce qui a été fait</h2>')
     if ($works.Count) {
         [void]$sb.Append('<table><tr><th>Heure</th><th>Action</th><th>Résultat</th><th>État</th></tr>')
-        foreach ($w in $works) { [void]$sb.Append("<tr><td>$('{0:HH:mm}' -f [datetime]$w.Date)</td><td>$(& $h $w.Element)</td><td>$(& $h $w.Resultat)</td><td>$(& $chip $(if ($w.Etat -eq 'OK') { 'ok' } else { 'err' }))</td></tr>") }
+        foreach ($w in $works) { [void]$sb.Append("<tr><td>$('{0:HH:mm}' -f [datetime]$w.Date)</td><td>$(& $h $w.Element)</td><td>$(& $h $w.Resultat)</td><td>$(& $chip $(if ($w.Etat -eq 'OK') { 'ok' } else { 'err' }))</td></tr>") }   # controle-ok : lignes déjà filtrées (Get-DiagHistoryRows, journal)
         [void]$sb.Append('</table>')
     }
     else { [void]$sb.Append('<p>Analyse seulement : aucune correction appliquée.</p>') }

@@ -78,7 +78,7 @@ function Save-SessionBaseline([switch]$Force) {
         New-Item -ItemType Directory -Path (Split-Path $BaselineFile) -Force -ErrorAction Stop | Out-Null
         $out = [ordered]@{ Date = $m.Date.ToString('o'); Pc = $m.Pc; FreeGB = $m.FreeGB; StartupCount = $m.StartupCount; BootSeconds = $m.BootSeconds
                            BootDate = if ($m.BootDate) { $m.BootDate.ToString('o') } else { $null } }
-        [IO.File]::WriteAllText($BaselineFile, ($out | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding $false))
+        Write-StateFile $BaselineFile ($out | ConvertTo-Json -Compress)
         Write-Log ("Mesures de départ : {0} Go libres, {1} programme(s) au démarrage{2}." -f $m.FreeGB, $m.StartupCount, $(if ($m.BootSeconds) { ", démarrage en $(Format-Duration $m.BootSeconds)" }))
     }
     catch { Write-Log "Mesures de départ non enregistrées (gardées pour cette fenêtre) : $($_.Exception.Message)" 'WARN' }
@@ -86,12 +86,12 @@ function Save-SessionBaseline([switch]$Force) {
 
 # --- Avant / après ----------------------------------------------------------------------------------------------
 # Lignes du bilan : Label, Before, After, Delta (texte), Better ($true, $false ou $null si inchangé).
-function Measure-BeforeAfter($Before, $Now, $Progress) {
+function Measure-BeforeAfter($Before, $Now, $sante) {
     $rows = New-Object System.Collections.ArrayList
     $add = { param($l, $b, $a, $d, $better) [void]$rows.Add([pscustomobject]@{ Label = $l; Before = $b; After = $a; Delta = $d; Better = $better }) }
-    if ($Progress -and $null -ne $Progress.First) {
-        $d = [int]$Progress.Now - [int]$Progress.First
-        if ($d) { & $add 'Santé du poste' "$($Progress.First) / 100" "$($Progress.Now) / 100" ('{0:+0;-0} points' -f $d) ($d -gt 0) }
+    if ($sante -and $null -ne $sante.First) {
+        $d = [int]$sante.Now - [int]$sante.First
+        if ($d) { & $add 'Santé du poste' "$($sante.First) / 100" "$($sante.Now) / 100" ('{0:+0;-0} points' -f $d) ($d -gt 0) }
     }
     if ($Before -and $null -ne $Before.FreeGB -and $null -ne $Now.FreeGB) {
         $d = [math]::Round($Now.FreeGB - $Before.FreeGB, 1)
@@ -106,7 +106,7 @@ function Measure-BeforeAfter($Before, $Now, $Progress) {
         $pct = [math]::Round(100 * $d / $Before.BootSeconds)
         & $add 'Durée du démarrage de Windows' (Format-Duration $Before.BootSeconds) (Format-Duration $Now.BootSeconds) $(if ($pct) { '{0:+0;-0} %' -f $pct } else { 'inchangée' }) $(if ($pct) { $d -lt 0 } else { $null })
     }
-    if ($Progress -and @($Progress.Fixed).Count) { & $add 'Problèmes réglés' '' "$(@($Progress.Fixed).Count)" '' $true }
+    if ($sante -and @($sante.Fixed).Count) { & $add 'Problèmes réglés' '' "$(@($sante.Fixed).Count)" '' $true }
     @($rows)
 }
 
@@ -168,7 +168,8 @@ function Get-MonthlyTimeSaved([datetime]$When = (Get-Date)) {
     foreach ($f in $GainsFiles | Where-Object { Test-Path -LiteralPath $_ }) {
         foreach ($r in @(Import-Csv -LiteralPath $f -Delimiter ';' -Encoding UTF8 -ErrorAction SilentlyContinue)) {
             $d = [datetime]::MinValue
-            if ($seen.ContainsKey($r.Session) -or -not [datetime]::TryParse("$($r.Date)", [ref]$d) -or $d.Year -ne $When.Year -or $d.Month -ne $When.Month) { continue }
+            if ($seen.ContainsKey($r.Session) -or -not [datetime]::TryParse("$($r.Date)", [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$d) -or
+                "$($r.MinutesManuelles)" -notmatch '^\d{1,6}$' -or "$($r.MinutesOutil)" -notmatch '^\d{1,6}$' -or $d.Year -ne $When.Year -or $d.Month -ne $When.Month) { continue }
             $seen[$r.Session] = $true
             $total += [math]::Max(0, [int]$r.MinutesManuelles - [int]$r.MinutesOutil)
         }
@@ -179,14 +180,14 @@ function Get-MonthlyTimeSaved([datetime]$When = (Get-Date)) {
 # Bilan de la séance en cours : mesures, avant / après, temps gagné (enregistré), cumul du mois.
 function Get-InterventionBalance {
     $now = @(Invoke-InBackground -Functions 'Get-StartupCount', 'Get-LastBootMeasure', 'Get-PosteMetrics' -Variables @{} -Script { Get-PosteMetrics })[0]
-    $progress = if ($script:DiagResults.Count) { Measure-DiagProgress $script:DiagFirst $script:DiagResults } else { $null }
+    $sante = if ($script:DiagResults.Count) { Measure-DiagProgress $script:DiagFirst $script:DiagResults } else { $null }
     # Intervention commencée aux mesures de départ (gardées à travers les redémarrages), sinon à l'ouverture de l'outil.
     $since = if ($script:SessionBaseline) { $script:SessionBaseline.Date } else { $script:DiagSessionStart }
     $works = @(Get-JournalEntries | Where-Object { $_.Date -match '^\d{4}-' -and [datetime]$_.Date -ge $since })
     $saved = Measure-TimeSaved $works $script:DiagResults.Count
     try { Save-TimeSaved $saved $since $script:TicketNumber } catch { Write-Log "Temps gagné non enregistré : $($_.Exception.Message)" 'WARN' }
     try { Save-CurrentVisit $since $(if ($now) { $now.FreeGB }) } catch { Write-Log "Visite non notée : $($_.Exception.Message)" 'WARN' }
-    [pscustomobject]@{ Rows = @(Measure-BeforeAfter $script:SessionBaseline $now $progress); Saved = $saved; Month = Get-MonthlyTimeSaved }
+    [pscustomobject]@{ Rows = @(Measure-BeforeAfter $script:SessionBaseline $now $sante); Saved = $saved; Month = Get-MonthlyTimeSaved }
 }
 
 function ConvertTo-TimeSavedHtml($Balance) {

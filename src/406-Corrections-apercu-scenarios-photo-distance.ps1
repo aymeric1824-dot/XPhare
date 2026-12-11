@@ -173,16 +173,18 @@ function Compare-WithSnapshot {
     if (-not $last) { Show-Toast 'Aucune photo du système : en prendre une avant de corriger' 'info'; return }
     $old = Read-SnapshotFile $last.FullName
     if (-not $old) { return }
+    $when = [datetime]::MinValue
+    if (-not [datetime]::TryParse("$($old.Date)", [Globalization.CultureInfo]::InvariantCulture, 'RoundtripKind', [ref]$when)) { Show-Toast 'Photo du système abîmée : en prendre une nouvelle' 'err'; Write-Log "Photo du système illisible (date) : $($last.FullName)" 'WARN'; return }
     if ($script:DiagBusy) { return }
     $script:DiagBusy = 'Snapshot'; $StatusText.Text = 'Comparaison avec la photo du système…'
     try { $now = Get-SnapshotNow } finally { $script:DiagBusy = $null; $StatusText.Text = '' }
     if (-not $now) { Show-Toast 'Comparaison impossible' 'err'; return }
     $changes = @(Compare-SystemSnapshot $old $now)
-    $script:SnapshotDiff = @{ Since = [datetime]$old.Date; Changes = $changes }
-    Write-Log ("Photo du système du {0:dd/MM/yyyy à HH:mm} comparée : {1} changement(s)." -f [datetime]$old.Date, $changes.Count)
+    $script:SnapshotDiff = @{ Since = $when; Changes = $changes }
+    Write-Log ("Photo du système du {0:dd/MM/yyyy à HH:mm} comparée : {1} changement(s)." -f $when, $changes.Count)
     foreach ($c in $changes | Select-Object -First 60) { Write-Log "  $($c.Category) · $($c.Name) : $($c.Change)$(if ($c.Before -or $c.After) { " ($($c.Before) → $($c.After))" })" }
     $sum = ($changes | Group-Object Category | ForEach-Object { "$($_.Name) : $($_.Count)" }) -join "`n"
-    [void](Show-XMessage ("Depuis la photo du {0:dd/MM/yyyy à HH:mm} : {1} changement(s).`n`n{2}`n`nDétail dans le journal et dans le rapport pour le client." -f [datetime]$old.Date, $changes.Count, $(if ($sum) { $sum } else { 'Rien n''a changé.' })) 'XPhare · Photo du système' 'OK' 'Information')
+    [void](Show-XMessage ("Depuis la photo du {0:dd/MM/yyyy à HH:mm} : {1} changement(s).`n`n{2}`n`nDétail dans le journal et dans le rapport pour le client." -f $when, $changes.Count, $(if ($sum) { $sum } else { 'Rien n''a changé.' })) 'XPhare · Photo du système' 'OK' 'Information')
 }
 
 # --- Corrections sur un autre poste (après « Analyser un autre poste ») : mêmes corrections que « au prochain

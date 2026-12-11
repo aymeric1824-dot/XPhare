@@ -520,7 +520,7 @@ function Import-Catalog {
         foreach ($k in $BloatApps.Keys) { $rows += 'Application;{0};{1};{2}' -f $k, $BloatApps[$k][0], $(if ($BloatApps[$k][1]) { 'Oui' } else { 'Non' }) }
         foreach ($k in $WebApps.Keys) { $rows += 'Internet;{0};{1};Oui' -f $k, $WebApps[$k][0] }
         foreach ($k in $AlertRules.Keys) { $rows += 'Alerte;{0};{1};{2}' -f $k, $AlertRules[$k][0], $(if ($AlertRules[$k][1] -eq 'warn') { 'Avertissement' } else { 'Erreur' }) }
-        try { [IO.File]::WriteAllLines($CatalogFile, [string[]]$rows, (New-Object Text.UTF8Encoding $true)); [void]$CatalogNotes.Add("Catalogue créé : $CatalogFile") }
+        try { [IO.File]::WriteAllLines($CatalogFile, [string[]]$rows, (New-Object Text.UTF8Encoding $true)); [void]$CatalogNotes.Add("Catalogue créé : $CatalogFile") }   # controle-ok : fichier créé, rien à perdre
         catch { [void]$CatalogNotes.Add("Catalogue introuvable et non créé ($CatalogFile) : $($_.Exception.Message) · listes par défaut utilisées") }
     }
     else { Import-CatalogFile $CatalogFile }

@@ -25,7 +25,7 @@ function Start-DiagLane([int]$Seq, $Card, [string]$Label, [string]$Body) {
     $ps = [powershell]::Create()
     $ps.Runspace = $rs
     [void]$ps.AddScript({
-        $StatusText = New-Object psobject
+        $StatusText = New-Object psobject   # controle-ok : file à part, sans fenêtre : remplaçant voulu
         Add-Member -InputObject $StatusText -MemberType ScriptProperty -Name Text -Value { '' } -SecondValue { param($v) $UiQueue.Enqueue(@('status', "$v")) }
         $script:CurrentItem = $DiagCard; $script:CurrentItemName = $DiagName
         $script:ElevatedError = $null; $script:ElevatedDetail = $null

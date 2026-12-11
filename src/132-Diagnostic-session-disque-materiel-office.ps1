@@ -180,7 +180,7 @@ function Get-DiagHardware {
                     '{0} {1} · {2:P0} de la capacité d''origine · {3} cycle(s){4}' -f "$($x.Manufacturer)".Trim(), "$($x.Id)".Trim(), $health, $(if ($x.CycleCount) { $x.CycleCount } else { '?' }), $(if ($health -lt 0.7) { ' · autonomie réduite : batterie à remplacer' }))
             }
         }
-        catch { }
+        catch { & $add 'Batterie' 'warn' 'Capacité illisible (rapport powercfg impossible)' }
         finally { try { [IO.File]::Delete($xml) } catch { } }
     }
 

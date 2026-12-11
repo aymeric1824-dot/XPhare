@@ -3,7 +3,7 @@
     en un seul fichier ..\XPhare.ps1, celui qu'on distribue.
 
     On modifie les modules ici, jamais XPhare.ps1 directement : il est réécrit à chaque construction.
-      Construire.cmd            : assemble, vérifie la syntaxe, écrit XPhare.ps1
+      Construire.cmd            : assemble, vérifie la syntaxe et le code (Controler.ps1), écrit XPhare.ps1
       Construire.ps1 -Verifier  : dit seulement si XPhare.ps1 est à jour (code de sortie 1 sinon)
 
     Signature : si un certificat de signature de code valide est dans le magasin de l'utilisateur (un seul, ou celui
@@ -65,6 +65,24 @@ if ($Verifier) {
     if ($actuel -ceq $texte) { Write-Host 'XPhare.ps1 est à jour avec les modules.'; exit 0 }
     Write-Host 'XPhare.ps1 ne correspond pas aux modules : lancer Construire.cmd.' -ForegroundColor Yellow; exit 1
 }
+# Contrôle du code (Controler.ps1) : un défaut déjà rencontré qui revient bloque la construction.
+$essai = Join-Path ([IO.Path]::GetTempPath()) ('XPhare_controle_{0}.ps1' -f [guid]::NewGuid().ToString('N'))
+try {
+    [IO.File]::WriteAllText($essai, $texte, $utf8Bom)
+    $defauts = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Controler.ps1') $essai)
+    $codeControle = $LASTEXITCODE
+}
+finally { Remove-Item -LiteralPath $essai -Force -ErrorAction SilentlyContinue }
+if ($codeControle -ne 0) {
+    Write-Host "Contrôle du code : $($defauts.Count) défaut(s), XPhare.ps1 n'est pas écrit." -ForegroundColor Red
+    foreach ($d in $defauts) {
+        $l = if ($d -match '· ligne (\d+) :') { [int]$Matches[1] } else { 1 }
+        $m = $modules | Where-Object { $debuts[$_.Name] -le $l } | Select-Object -Last 1
+        Write-Host ("  {0} ligne {1} : {2}" -f $m.Name, ($l - $debuts[$m.Name] + 1), $d)
+    }
+    exit 2
+}
+Write-Host 'Contrôle du code : aucun défaut.' -ForegroundColor Green
 [IO.File]::WriteAllText($Sortie, $texte, $utf8Bom)
 Write-Host ("XPhare.ps1 construit : {0} modules, {1} lignes." -f $modules.Count, ($ligne - 1)) -ForegroundColor Green
 $cert = if ($SansSignature) { $null } else { Get-CertificatSignature }

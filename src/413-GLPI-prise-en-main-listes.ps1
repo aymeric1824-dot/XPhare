@@ -103,7 +103,7 @@ function Get-GlpiTokens {
     $script:GlpiTokens = @{ App = $app.Trim(); User = $user.Trim() }
     $pass = Read-SecretInput 'Pour ne plus les saisir, choisir une phrase secrète (12 caractères au moins) : les jetons seront enregistrés chiffrés sur la clé. Annuler : gardés seulement pour cette séance.' 'XPhare · GLPI · enregistrer'
     if ($pass -and $pass.Length -ge 12) {
-        try { [IO.File]::WriteAllText($GlpiSecretFile, (Protect-TextWithPassphrase (@{ App = $script:GlpiTokens.App; User = $script:GlpiTokens.User } | ConvertTo-Json -Compress) $pass)); Write-Log "Jetons GLPI enregistrés chiffrés : $GlpiSecretFile" }
+        try { Write-StateFile $GlpiSecretFile (Protect-TextWithPassphrase (@{ App = $script:GlpiTokens.App; User = $script:GlpiTokens.User } | ConvertTo-Json -Compress) $pass); Write-Log "Jetons GLPI enregistrés chiffrés : $GlpiSecretFile" }
         catch { Write-Log "Jetons GLPI non enregistrés : $($_.Exception.Message)" 'WARN' }
     }
     elseif ($pass) { Show-Toast 'Phrase trop courte : jetons gardés pour cette séance seulement' 'warn' }
@@ -268,7 +268,7 @@ function Export-BasketList {
     try {
         New-Item -ItemType Directory -Path $BasketListDir -Force -ErrorAction Stop | Out-Null
         $state = [ordered]@{ Created = (Get-Date).ToString('o'); Name = $name; Items = @($queue | ForEach-Object { Get-ItemKey $_ }) }
-        [IO.File]::WriteAllText($file, ($state | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+        Write-StateFile $file ($state | ConvertTo-Json)
         Write-Log "Liste de logiciels enregistrée : $file ($($queue.Count) élément(s))"
         Show-Toast "Liste « $name » enregistrée · $($queue.Count) élément(s)"
     }

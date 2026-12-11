@@ -93,7 +93,11 @@
             else { & $add 'Menaces détectées · 30 jours' 'ok' 'Aucune' }
         }
     }
-    catch { }
+    catch {
+        # Defender retiré ou remplacé par un autre antivirus : normal. Service actif mais muet : à vérifier.
+        $on = "$((Get-Service WinDefend -ErrorAction SilentlyContinue).Status)" -eq 'Running'
+        & $add 'Analyses Microsoft Defender' $(if ($on) { 'warn' } else { 'ok' }) $(if ($on) { "État illisible alors que le service tourne : $($_.Exception.Message)" } else { 'Microsoft Defender inactif sur ce poste : rien à lire (antivirus vérifié plus haut)' })
+    }
 
     # Lancements automatiques suspects : depuis un dossier temporaire ou public, sans signature valide, ou par un interpréteur de script.
     $sus = New-Object System.Collections.ArrayList
@@ -114,9 +118,9 @@
         $v = Get-ItemProperty $k -ErrorAction SilentlyContinue
         if ($v) { foreach ($p in $v.PSObject.Properties | Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' }) { $seen++; & $check "démarrage $($p.Name)" $p.Value } }
     }
-    $shell = New-Object -ComObject WScript.Shell
+    $wshell = New-Object -ComObject WScript.Shell
     foreach ($dir in [Environment]::GetFolderPath('Startup'), [Environment]::GetFolderPath('CommonStartup')) {
-        foreach ($l in Get-ChildItem -LiteralPath $dir -Filter *.lnk -File -ErrorAction SilentlyContinue) { $seen++; $s = $shell.CreateShortcut($l.FullName); & $check "dossier Démarrage $($l.BaseName)" "`"$($s.TargetPath)`" $($s.Arguments)" }
+        foreach ($l in Get-ChildItem -LiteralPath $dir -Filter *.lnk -File -ErrorAction SilentlyContinue) { $seen++; $s = $wshell.CreateShortcut($l.FullName); & $check "dossier Démarrage $($l.BaseName)" "`"$($s.TargetPath)`" $($s.Arguments)" }
     }
     foreach ($t in Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { "$($_.State)" -ne 'Disabled' -and $_.TaskPath -notlike '\Microsoft\*' }) {
         foreach ($a in $t.Actions | Where-Object Execute) { $seen++; & $check "tâche $($t.TaskName)" "`"$($a.Execute)`" $($a.Arguments)" }

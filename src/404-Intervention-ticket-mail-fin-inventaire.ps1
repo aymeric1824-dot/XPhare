@@ -88,12 +88,12 @@ function Invoke-EndOfIntervention {
 }
 
 # --- Rapport par mail : brouillon Outlook avec pièce jointe ; sans Outlook, messagerie par défaut (pièce à joindre à la main).
-function Format-ReportMailBody([string]$Problem, $Progress, [int]$Works, [int]$Remaining, [string]$Intervention) {
+function Format-ReportMailBody([string]$Problem, $sante, [int]$Works, [int]$Remaining, [string]$Intervention) {
     $lines = @('Bonjour,', '', "Vous trouverez ci-joint le rapport de notre intervention sur le poste $env:COMPUTERNAME.")   # une seule ligne (la virgule passe avant +)
     if ($Intervention) { $lines += $Intervention }
     $lines += ''
     if ($Problem) { $lines += "Problème signalé : $Problem" }
-    $lines += "Santé du poste selon le diagnostic : $($Progress.Now) / 100 (au début : $($Progress.First) / 100)."
+    $lines += "Santé du poste selon le diagnostic : $($sante.Now) / 100 (au début : $($sante.First) / 100)."
     $lines += $(if ($Works) { "$Works action(s) réalisée(s), détaillée(s) dans le rapport." } else { 'Analyse seulement : aucune correction appliquée.' })
     $lines += $(if ($Remaining) { "$Remaining point(s) restent à surveiller, listés dans le rapport." } else { 'Tous les points analysés sont en ordre.' })
     $lines += @('', 'Cordialement,')
@@ -196,7 +196,7 @@ function ConvertTo-InventoryHtml($Inv) {
                         'Windows' = "$($Inv.Os) (installé le $($Inv.OsInstalled))"; 'Réseau' = ($Inv.Nics -join ' / ') }
     $sb = New-Object Text.StringBuilder
     [void]$sb.Append("<!DOCTYPE html><html lang=`"fr`"><head><meta charset=`"utf-8`"><title>Inventaire · $(& $h $Inv.Pc)</title><style>body{font-family:Segoe UI,Arial,sans-serif;color:#1d1d22;margin:32px auto;max-width:980px;padding:0 20px} h1{font-size:24px} h2{font-size:15px;text-transform:uppercase;color:#0067C0;border-bottom:2px solid #0067C0;padding-bottom:4px;margin-top:26px} table{border-collapse:collapse;width:100%;font-size:13px} td,th{border-bottom:1px solid #eee;padding:5px 8px;text-align:left;vertical-align:top} th{background:#f6f6f8} .meta{color:#666;font-size:13px} .up{color:#8a5d00;font-weight:600}</style></head><body>")
-    [void]$sb.Append("<div class=`"meta`">$(& $h $Brand.Name.ToUpper())</div><h1>Inventaire du poste $(& $h $Inv.Pc)</h1><div class=`"meta`">Relevé du $('{0:dd/MM/yyyy à HH:mm}' -f [datetime]$Inv.Date)</div><h2>Matériel et système</h2><table>")
+    [void]$sb.Append("<div class=`"meta`">$(& $h $Brand.Name.ToUpper())</div><h1>Inventaire du poste $(& $h $Inv.Pc)</h1><div class=`"meta`">Relevé du $('{0:dd/MM/yyyy à HH:mm}' -f [datetime]$Inv.Date)</div><h2>Matériel et système</h2><table>")   # controle-ok : relevé fait à l'instant, en mémoire
     foreach ($k in $rows.Keys) { [void]$sb.Append("<tr><th style=`"width:24%`">$(& $h $k)</th><td>$(& $h $rows[$k])</td></tr>") }
     if ($warranty) { [void]$sb.Append("<tr><th>Garantie</th><td><a href=`"$(& $h $warranty)`">Voir la garantie chez le constructeur</a></td></tr>") }
     [void]$sb.Append('</table>')

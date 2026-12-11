@@ -46,7 +46,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 #region Version publiée
 # Numéro de la version publiée sur GitHub (aaaa.mm.jj, puis .2, .3… pour une deuxième version le même jour).
 # Changé seulement par Publier.ps1, jamais à la main : il est comparé à celui du manifeste en ligne.
-$ReleaseVersion = '2026.12.11.3'
+$ReleaseVersion = '2026.12.11.4'
 # Manifeste de la dernière version publiée (numéro, fichier, empreinte SHA-256), écrit par Publier.ps1.
 # Le catalogue peut en donner un autre (Réglage;MiseAJour;https://…) ou couper la vérification (Réglage;MiseAJour;Non).
 $UpdateManifestUrl = 'https://raw.githubusercontent.com/aymeric1824-dot/XPhare/main/version.json'
@@ -648,7 +648,7 @@ function Import-Catalog {
         foreach ($k in $BloatApps.Keys) { $rows += 'Application;{0};{1};{2}' -f $k, $BloatApps[$k][0], $(if ($BloatApps[$k][1]) { 'Oui' } else { 'Non' }) }
         foreach ($k in $WebApps.Keys) { $rows += 'Internet;{0};{1};Oui' -f $k, $WebApps[$k][0] }
         foreach ($k in $AlertRules.Keys) { $rows += 'Alerte;{0};{1};{2}' -f $k, $AlertRules[$k][0], $(if ($AlertRules[$k][1] -eq 'warn') { 'Avertissement' } else { 'Erreur' }) }
-        try { [IO.File]::WriteAllLines($CatalogFile, [string[]]$rows, (New-Object Text.UTF8Encoding $true)); [void]$CatalogNotes.Add("Catalogue créé : $CatalogFile") }
+        try { [IO.File]::WriteAllLines($CatalogFile, [string[]]$rows, (New-Object Text.UTF8Encoding $true)); [void]$CatalogNotes.Add("Catalogue créé : $CatalogFile") }   # controle-ok : fichier créé, rien à perdre
         catch { [void]$CatalogNotes.Add("Catalogue introuvable et non créé ($CatalogFile) : $($_.Exception.Message) · listes par défaut utilisées") }
     }
     else { Import-CatalogFile $CatalogFile }
@@ -7560,13 +7560,13 @@ if (-not $ok) {
 # Detail, et Fix (clé de $DiagFixes) quand une correction en un clic existe. Lancées en arrière-plan.
 
 # Événements récents d'un journal Windows. Un fournisseur à la fois : un nom absent du poste ferait échouer la requête entière.
-# Événements du pilote disque (« \Device\HarddiskN\… ») des disques encore branchés seulement ; liste des disques
-# inconnue (droits) : tout est gardé.
-function Select-PresentDiskEvents($Events, [int[]]$Present) {
-    if (-not $Present) { return @($Events) }
-    @($Events | Where-Object { -not ("$($_.Message)" -match 'Harddisk(\d+)') -or $Present -contains [int]$Matches[1] })
-}
-
+# Événements du pilote disque (« \Device\HarddiskN\… ») des disques encore branchés seulement ; liste des disques
+# inconnue (droits) : tout est gardé.
+function Select-PresentDiskEvents($Events, [int[]]$Present) {
+    if (-not $Present) { return @($Events) }
+    @($Events | Where-Object { -not ("$($_.Message)" -match 'Harddisk(\d+)') -or $Present -contains [int]$Matches[1] })
+}
+
 function Get-DiagEvents([string]$Log, [string[]]$Provider, [int[]]$Id, [int]$Days = 30, [int[]]$Level) {
     $out = @()
     # Sans fournisseur : une seule requête (« '' », pas $null : une boucle sur $null ne s'exécute pas).
@@ -8114,26 +8114,26 @@ public static class XPharePerfInfo {
         if ($reserved -gt 1.5) { $notes += 'beaucoup de mémoire réservée au matériel : carte graphique intégrée (réglage du BIOS) ou barrette mal reconnue' }
         if ($commit -gt 0.9) { $notes += 'mémoire virtuelle presque pleine : fichier d''échange trop petit ou désactivé' }
         if ($sessions -gt 1) { $notes += "$sessions sessions ouvertes sur le poste : les programmes des autres comptes occupent aussi la mémoire (les fermer ou déconnecter)" }
-        # 8 Go ou moins et mémoire demandée au-delà : conseil d'extension, avec ce qu'il faut acheter (emplacements, type, format).
-        $demand = & $gb $pi.CommitTotal
-        if ($installed -gt 0 -and $installed -le 8.5 -and ($used -gt 0.8 -or $demand -gt $installed * 0.95)) {
-            $mods = @(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue)
-            $arr = @(Get-CimInstance Win32_PhysicalMemoryArray -ErrorAction SilentlyContinue | Where-Object { $_.Use -eq 3 -or -not $_.Use })
-            $slots = ($arr | Measure-Object MemoryDevices -Sum).Sum
-            $maxGb = ($arr | Measure-Object MaxCapacityEx -Sum).Sum / 1MB
-            $type = switch (@($mods | ForEach-Object SMBIOSMemoryType)[0]) { 24 { 'DDR3' } 26 { 'DDR4' } 34 { 'DDR5' } 35 { 'LPDDR5' } 30 { 'LPDDR4' } default { 'même type que l''existante' } }
-            $form = switch (@($mods | ForEach-Object FormFactor)[0]) { 12 { 'SO-DIMM (portable)' } 8 { 'DIMM (fixe)' } default { '' } }
-            $speed = @($mods | ForEach-Object { if ($_.ConfiguredClockSpeed) { $_.ConfiguredClockSpeed } else { $_.Speed } } | Where-Object { $_ })[0]
-            $free = if ($slots) { [math]::Max(0, $slots - $mods.Count) } else { $null }
-            $soldered = $type -like 'LP*'
-            $how = if ($soldered) { 'mémoire soudée (LPDDR) : pas d''extension possible, alléger le démarrage ou changer de PC' }
-                   elseif ($free) { "ajouter une barrette : $free emplacement(s) libre(s) sur $slots · $type$(if ($speed) { " $speed MHz" })$(if ($form) { " $form" }) · 16 Go au total conseillés" }
-                   elseif ($slots) { "emplacements pleins ($slots) : remplacer par des barrettes plus grandes · $type$(if ($speed) { " $speed MHz" })$(if ($form) { " $form" })$(if ($maxGb -ge 16) { " · jusqu'à $([int]$maxGb) Go" })" }
-                   else { "ajouter de la mémoire · $type$(if ($speed) { " $speed MHz" })$(if ($form) { " $form" })" }
-            & $add 'Mémoire installée insuffisante' 'warn' ('{0:N0} Go installés pour {1:N1} Go demandés par Windows et les logiciels · {2}' -f $installed, $demand, $how)
-            $rows[$rows.Count - 1] | Add-Member -NotePropertyName Manual -NotePropertyValue $true -Force
-            $rows[$rows.Count - 1] | Add-Member -NotePropertyName Solution -NotePropertyValue "proposer au client une extension de mémoire : $how. En attendant : « Programmes au démarrage » et « Réglages légers »." -Force
-        }
+        # 8 Go ou moins et mémoire demandée au-delà : conseil d'extension, avec ce qu'il faut acheter (emplacements, type, format).
+        $demand = & $gb $pi.CommitTotal
+        if ($installed -gt 0 -and $installed -le 8.5 -and ($used -gt 0.8 -or $demand -gt $installed * 0.95)) {
+            $mods = @(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue)
+            $arr = @(Get-CimInstance Win32_PhysicalMemoryArray -ErrorAction SilentlyContinue | Where-Object { $_.Use -eq 3 -or -not $_.Use })
+            $slots = ($arr | Measure-Object MemoryDevices -Sum).Sum
+            $maxGb = ($arr | Measure-Object MaxCapacityEx -Sum).Sum / 1MB
+            $type = switch (@($mods | ForEach-Object SMBIOSMemoryType)[0]) { 24 { 'DDR3' } 26 { 'DDR4' } 34 { 'DDR5' } 35 { 'LPDDR5' } 30 { 'LPDDR4' } default { 'même type que l''existante' } }
+            $form = switch (@($mods | ForEach-Object FormFactor)[0]) { 12 { 'SO-DIMM (portable)' } 8 { 'DIMM (fixe)' } default { '' } }
+            $speed = @($mods | ForEach-Object { if ($_.ConfiguredClockSpeed) { $_.ConfiguredClockSpeed } else { $_.Speed } } | Where-Object { $_ })[0]
+            $free = if ($slots) { [math]::Max(0, $slots - $mods.Count) } else { $null }
+            $soldered = $type -like 'LP*'
+            $how = if ($soldered) { 'mémoire soudée (LPDDR) : pas d''extension possible, alléger le démarrage ou changer de PC' }
+                   elseif ($free) { "ajouter une barrette : $free emplacement(s) libre(s) sur $slots · $type$(if ($speed) { " $speed MHz" })$(if ($form) { " $form" }) · 16 Go au total conseillés" }
+                   elseif ($slots) { "emplacements pleins ($slots) : remplacer par des barrettes plus grandes · $type$(if ($speed) { " $speed MHz" })$(if ($form) { " $form" })$(if ($maxGb -ge 16) { " · jusqu'à $([int]$maxGb) Go" })" }
+                   else { "ajouter de la mémoire · $type$(if ($speed) { " $speed MHz" })$(if ($form) { " $form" })" }
+            & $add 'Mémoire installée insuffisante' 'warn' ('{0:N0} Go installés pour {1:N1} Go demandés par Windows et les logiciels · {2}' -f $installed, $demand, $how)
+            $rows[$rows.Count - 1] | Add-Member -NotePropertyName Manual -NotePropertyValue $true -Force
+            $rows[$rows.Count - 1] | Add-Member -NotePropertyName Solution -NotePropertyValue "proposer au client une extension de mémoire : $how. En attendant : « Programmes au démarrage » et « Réglages légers »." -Force
+        }
         & $add 'Répartition de la mémoire' $(if ($nonpaged -gt 1.5 -or $commit -gt 0.95) { 'err' } elseif ($notes.Count) { 'warn' } else { 'ok' }) (
             ('≈ {0:N1} Go programmes et services · {1:N1} Go compressée · {2:N1} Go noyau et pilotes (dont {3:N2} Go non paginée) · {4:N1} Go libre ou en cache{5} · mémoire virtuelle {6:P0}' -f
                 $apps, $compressed, ($paged + $nonpaged), $nonpaged, $avail, $(if ($reserved -gt 0.05) { ' · {0:N1} Go réservée au matériel' -f $reserved }), $commit) +
@@ -8702,7 +8702,7 @@ function Get-DiagUpdates {
         & $add 'Dernière recherche et installation' $(if ($sDays -gt 14 -or $iDays -gt 60) { 'err' } elseif ($sDays -gt 7 -or $iDays -gt 35) { 'warn' } else { 'ok' }) (
             'recherche réussie {0} · installation réussie {1}' -f $(if ($search) { '{0:dd/MM/yyyy}' -f $search } else { 'jamais' }), $(if ($inst) { '{0:dd/MM/yyyy}' -f $inst } else { 'jamais' }))
     }
-    catch { }
+    catch { & $add 'Dernière recherche et installation' 'warn' "Illisible : Windows Update ne répond pas ($($_.Exception.Message))" 'WuReset' }
 
     # Historique : échecs des 60 derniers jours, sans ceux réinstallés avec succès depuis.
     try {
@@ -9952,7 +9952,7 @@ function Get-DiagHardware {
                     '{0} {1} · {2:P0} de la capacité d''origine · {3} cycle(s){4}' -f "$($x.Manufacturer)".Trim(), "$($x.Id)".Trim(), $health, $(if ($x.CycleCount) { $x.CycleCount } else { '?' }), $(if ($health -lt 0.7) { ' · autonomie réduite : batterie à remplacer' }))
             }
         }
-        catch { }
+        catch { & $add 'Batterie' 'warn' 'Capacité illisible (rapport powercfg impossible)' }
         finally { try { [IO.File]::Delete($xml) } catch { } }
     }
 
@@ -10392,7 +10392,11 @@ function Get-DiagSecurity {
             else { & $add 'Menaces détectées · 30 jours' 'ok' 'Aucune' }
         }
     }
-    catch { }
+    catch {
+        # Defender retiré ou remplacé par un autre antivirus : normal. Service actif mais muet : à vérifier.
+        $on = "$((Get-Service WinDefend -ErrorAction SilentlyContinue).Status)" -eq 'Running'
+        & $add 'Analyses Microsoft Defender' $(if ($on) { 'warn' } else { 'ok' }) $(if ($on) { "État illisible alors que le service tourne : $($_.Exception.Message)" } else { 'Microsoft Defender inactif sur ce poste : rien à lire (antivirus vérifié plus haut)' })
+    }
 
     # Lancements automatiques suspects : depuis un dossier temporaire ou public, sans signature valide, ou par un interpréteur de script.
     $sus = New-Object System.Collections.ArrayList
@@ -10413,9 +10417,9 @@ function Get-DiagSecurity {
         $v = Get-ItemProperty $k -ErrorAction SilentlyContinue
         if ($v) { foreach ($p in $v.PSObject.Properties | Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' }) { $seen++; & $check "démarrage $($p.Name)" $p.Value } }
     }
-    $shell = New-Object -ComObject WScript.Shell
+    $wshell = New-Object -ComObject WScript.Shell
     foreach ($dir in [Environment]::GetFolderPath('Startup'), [Environment]::GetFolderPath('CommonStartup')) {
-        foreach ($l in Get-ChildItem -LiteralPath $dir -Filter *.lnk -File -ErrorAction SilentlyContinue) { $seen++; $s = $shell.CreateShortcut($l.FullName); & $check "dossier Démarrage $($l.BaseName)" "`"$($s.TargetPath)`" $($s.Arguments)" }
+        foreach ($l in Get-ChildItem -LiteralPath $dir -Filter *.lnk -File -ErrorAction SilentlyContinue) { $seen++; $s = $wshell.CreateShortcut($l.FullName); & $check "dossier Démarrage $($l.BaseName)" "`"$($s.TargetPath)`" $($s.Arguments)" }
     }
     foreach ($t in Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { "$($_.State)" -ne 'Disabled' -and $_.TaskPath -notlike '\Microsoft\*' }) {
         foreach ($a in $t.Actions | Where-Object Execute) { $seen++; & $check "tâche $($t.TaskName)" "`"$($a.Execute)`" $($a.Arguments)" }
@@ -11111,7 +11115,7 @@ function Invoke-LightTweaks {
         [pscustomobject]@{ Path = $t.Path; Name = $t.Name; Kind = $t.Kind; Exists = $null -ne $v; Value = $v }
     })
     # Valeurs d'avant enregistrées d'abord : sans elles, rien n'est changé (le retour en arrière serait impossible).
-    try { [IO.File]::WriteAllText($LightTweaksFile, (@{ Date = (Get-Date).ToString('dd/MM/yyyy à HH:mm'); Values = $values } | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding $true)) }
+    try { Write-StateFile $LightTweaksFile (@{ Date = (Get-Date).ToString('dd/MM/yyyy à HH:mm'); Values = $values } | ConvertTo-Json -Depth 4) -Bom }
     catch { throw "réglages d'avant non enregistrés ($LightTweaksFile : $($_.Exception.Message)) : rien n'est changé" }
     foreach ($t in $LightTweaks) { Set-UserValue "$hive\$($t.Path)" $t.Name $t.Value $t.Kind }
     Write-Log "  Réglages légers appliqués ($hive) ; valeurs d'avant dans $LightTweaksFile"
@@ -11985,9 +11989,9 @@ $tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | ForEach-Object {
     [pscustomobject]@{ Task = $t; Paths = @($p | Where-Object { $_ }); Args = $targs; Off = ("$($t.State)" -eq 'Disabled') } })
 $runs = @(foreach ($k in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'Registry::HKEY_USERS\*\Software\Microsoft\Windows\CurrentVersion\Run') {
     foreach ($item in @(Get-ItemProperty $k -ErrorAction SilentlyContinue)) { foreach ($p in $item.PSObject.Properties | Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' }) { [Environment]::ExpandEnvironmentVariables("$($p.Value)").ToLower() } } })
-$shell = New-Object -ComObject WScript.Shell
+$wshell = New-Object -ComObject WScript.Shell
 $links = @(@(foreach ($d in "$env:ProgramData\Microsoft\Windows\Start Menu", "$env:APPDATA\Microsoft\Windows\Start Menu", "$env:PUBLIC\Desktop", [Environment]::GetFolderPath('Desktop')) {
-    Get-ChildItem -LiteralPath $d -Filter *.lnk -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { try { $l = $shell.CreateShortcut($_.FullName).TargetPath; if (& $exists $l) { & $norm $l } } catch { } } }) | Where-Object { $_ })
+    Get-ChildItem -LiteralPath $d -Filter *.lnk -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { try { $l = $wshell.CreateShortcut($_.FullName).TargetPath; if (& $exists $l) { & $norm $l } } catch { } } }) | Where-Object { $_ })
 
 # Raison pour laquelle un dossier n'est pas libre, ou $null.
 function Get-BusyReason([string]$Folder) {
@@ -13003,7 +13007,7 @@ function Start-DiagLane([int]$Seq, $Card, [string]$Label, [string]$Body) {
     $ps = [powershell]::Create()
     $ps.Runspace = $rs
     [void]$ps.AddScript({
-        $StatusText = New-Object psobject
+        $StatusText = New-Object psobject   # controle-ok : file à part, sans fenêtre : remplaçant voulu
         Add-Member -InputObject $StatusText -MemberType ScriptProperty -Name Text -Value { '' } -SecondValue { param($v) $UiQueue.Enqueue(@('status', "$v")) }
         $script:CurrentItem = $DiagCard; $script:CurrentItemName = $DiagName
         $script:ElevatedError = $null; $script:ElevatedDetail = $null
@@ -15388,8 +15392,8 @@ function Start-Resume {
     }
     $text = if ($s.Startup) { "Démarrage XPhare · tour $round sur $StartupMaxRounds : la préparation continue après le redémarrage." }
             elseif ([int]$s.Loop -gt 0) { "Mises à jour · passage $([int]$s.Loop) sur $UpdateLoopMax : elles continuent après le redémarrage." }
-            elseif ($s.Running) { "Le panier lancé le $(([datetime]$s.Created).ToString('dd/MM à HH:mm')) par $($s.By) a été interrompu avant la fin (redémarrage du poste ?)." }
-            else { "Reprise de la préparation après redémarrage (enregistrée le $(([datetime]$s.Created).ToString('dd/MM à HH:mm')) par $($s.By))." }
+            elseif ($s.Running) { "Le panier lancé le $($created.ToString('dd/MM à HH:mm')) par $($s.By) a été interrompu avant la fin (redémarrage du poste ?)." }
+            else { "Reprise de la préparation après redémarrage (enregistrée le $($created.ToString('dd/MM à HH:mm')) par $($s.By))." }
     if ($items.Count) { $text += "`n`nÀ relancer :`n" + (($items | ForEach-Object { "•  $($_.Name)" }) -join "`n") }
     if ($missing) { $text += "`n`n$missing élément(s) introuvable(s) dans $Root." }
     $text += "`n`nOui : reprendre maintenant`nNon : plus tard (redemandé au prochain lancement)`nAnnuler : abandonner la reprise"
@@ -15762,7 +15766,7 @@ function Save-PosteSnapshot([switch]$Force) {
         $snap = Invoke-InBackground -Functions 'Get-PosteSnapshot' -Variables @{} -Script { Get-PosteSnapshot }
         if (-not $snap -or -not @($snap.Apps).Count) { throw 'liste des logiciels illisible' }
         New-Item -ItemType Directory -Path (Split-Path $SnapshotFile) -Force -ErrorAction SilentlyContinue | Out-Null
-        [IO.File]::WriteAllText($SnapshotFile, ($snap | ConvertTo-Json -Depth 4 -Compress), (New-Object Text.UTF8Encoding $false))
+        Write-StateFile $SnapshotFile ($snap | ConvertTo-Json -Depth 4 -Compress)
         Grant-SessionAccess $SnapshotFile
         # Nouveau point de départ : le journal de l'intervention repart de zéro.
         Remove-Item -LiteralPath $JournalFile -Force -ErrorAction SilentlyContinue
@@ -15792,7 +15796,9 @@ function Get-SnapshotChanges {
         $rows += [pscustomobject]@{ Label = "$($kind[1]) retirés · $($removed.Count)"; State = 'ok'; Detail = $(if ($removed.Count) { $removed -join ' · ' } else { 'aucun' }) }
         $rows += [pscustomobject]@{ Label = "$($kind[1]) mis à jour · $($updated.Count)"; State = 'ok'; Detail = $(if ($updated.Count) { $updated -join ' · ' } else { 'aucun' }) }
     }
-    [pscustomobject]@{ Date = [datetime]$old.Date; Rows = $rows }
+    $when = [datetime]::MinValue
+    if (-not [datetime]::TryParse("$($old.Date)", [Globalization.CultureInfo]::InvariantCulture, 'RoundtripKind', [ref]$when)) { Write-Log "Instantané du poste ignoré : date illisible dans $SnapshotFile." 'WARN'; return }
+    [pscustomobject]@{ Date = $when; Rows = $rows }
 }
 
 # Journal de l'intervention : chaque élément terminé, quelle que soit la fenêtre (session ou administrateur),
@@ -15845,7 +15851,7 @@ function Add-DurationEntry($Item) {
             [IO.File]::AppendAllText($f, "$line`r`n", (New-Object Text.UTF8Encoding $false))
             if ((Get-Item -LiteralPath $f).Length -gt 400KB) {
                 $all = [IO.File]::ReadAllLines($f)
-                [IO.File]::WriteAllLines($f, @($all | Select-Object -Last $DurationKeep), (New-Object Text.UTF8Encoding $false))
+                Write-StateFile $f ((@($all | Select-Object -Last $DurationKeep) -join "`r`n") + "`r`n")
             }
             return
         } catch { }
@@ -16324,7 +16330,7 @@ function Start-ElevatedBasket($AdminItems, $KeepItems, [switch]$RestoreOnly) {
                          Startup = [bool]$script:StartupMode; Round = $script:StartupRound; Loop = [int]$script:LoopRound }
     try {
         New-Item -ItemType Directory -Path $SharedBasketDir -Force -ErrorAction SilentlyContinue | Out-Null
-        [IO.File]::WriteAllText($SharedBasketFile, ($state | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+        Write-StateFile $SharedBasketFile ($state | ConvertTo-Json)
     }
     catch {
         Write-Log "Panier non transmis : $($_.Exception.Message)" 'ERROR'
@@ -16402,7 +16408,7 @@ function Start-StandardBasket {
     $task = "XPhare_Standard_$([guid]::NewGuid().ToString('N').Substring(0, 8))"
     try {
         New-Item -ItemType Directory -Path $SharedBasketDir -Force -ErrorAction SilentlyContinue | Out-Null
-        [IO.File]::WriteAllText($file, ($state | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+        Write-StateFile $file ($state | ConvertTo-Json)
         Grant-SessionAccess $file   # la fenêtre standard doit pouvoir y écrire « reçu »
         $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$(Get-LaunchPath)`" -Panier `"$file`""
         $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
@@ -16488,16 +16494,16 @@ function Set-SharedBasketRedo([string[]]$Keys) {
     try {
         $s = Get-Content -LiteralPath $SharedBasketFile -Raw -Encoding UTF8 | ConvertFrom-Json
         $s | Add-Member -NotePropertyName Redo -NotePropertyValue @($Keys) -Force
-        [IO.File]::WriteAllText($SharedBasketFile, ($s | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
-    } catch {}
+        Write-StateFile $SharedBasketFile ($s | ConvertTo-Json)
+    } catch { Write-Log "Panier partagé non mis à jour (l'autre fenêtre peut rester en attente) : $($_.Exception.Message)" 'WARN' }
 }
 
 function Set-SharedBasketStatus([string]$Status) {
     try {
         $s = Get-Content -LiteralPath $SharedBasketFile -Raw -Encoding UTF8 | ConvertFrom-Json
         $s.Status = $Status
-        [IO.File]::WriteAllText($SharedBasketFile, ($s | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
-    } catch {}
+        Write-StateFile $SharedBasketFile ($s | ConvertTo-Json)
+    } catch { Write-Log "Panier partagé non mis à jour (l'autre fenêtre peut rester en attente) : $($_.Exception.Message)" 'WARN' }
 }
 
 # Fin (ou annulation) du panier administrateur : la fenêtre de la session reprend la main.
@@ -16582,7 +16588,7 @@ function Start-Lane([string]$Name, $Items, $Queue, $Shared) {
     $ps = [powershell]::Create()
     $ps.Runspace = $rs
     [void]$ps.AddScript({
-        $StatusText = New-Object psobject
+        $StatusText = New-Object psobject   # controle-ok : file à part, sans fenêtre : remplaçant voulu
         Add-Member -InputObject $StatusText -MemberType ScriptProperty -Name Text -Value { '' } -SecondValue { param($v) $UiQueue.Enqueue(@('status', "$v")) }
         $Actions = @{}; foreach ($k in $ActionSource.Keys) { $Actions[$k] = [scriptblock]::Create($ActionSource[$k]) }
         $SystemActions = [ordered]@{}
@@ -18945,7 +18951,7 @@ function Get-DiagHistoryRows {
 # Visits (visites où il a été analysé), Bad (en défaut), Streak (visites en défaut d'affilée jusqu'à la dernière), Since.
 function Measure-LabelTrend($Rows, [string]$Theme, [string]$Label, [datetime]$Now, [int]$Last = 5) {
     $limit = $Now.AddHours(-12)
-    $days = @($Rows | Where-Object { $_.Theme -eq $Theme -and [datetime]$_.Date -lt $limit } | Group-Object { $_.Date.Substring(0, 10) } | Sort-Object Name | Select-Object -Last $Last)
+    $days = @($Rows | Where-Object { $_.Theme -eq $Theme -and [datetime]$_.Date -lt $limit } | Group-Object { $_.Date.Substring(0, 10) } | Sort-Object Name | Select-Object -Last $Last)   # controle-ok : lignes déjà filtrées (Get-DiagHistoryRows, journal)
     $states = New-Object System.Collections.ArrayList
     foreach ($d in $days) {
         $lastDate = ($d.Group | Sort-Object Date | Select-Object -Last 1).Date
@@ -19023,7 +19029,7 @@ function Get-DiskTrendRow {
 # --- Points laissés en suspens à la visite précédente (plus de 12 h) : thème non encore relancé dans cette session.
 function Select-LastVisitIssues($Rows, [datetime]$Now) {
     $limit = $Now.AddHours(-12)
-    foreach ($g in @($Rows | Where-Object { [datetime]$_.Date -lt $limit } | Group-Object Theme)) {
+    foreach ($g in @($Rows | Where-Object { [datetime]$_.Date -lt $limit } | Group-Object Theme)) {   # controle-ok : lignes déjà filtrées (Get-DiagHistoryRows, journal)
         $last = ($g.Group | Sort-Object Date | Select-Object -Last 1).Date
         foreach ($r in $g.Group | Where-Object { $_.Date -eq $last -and $_.State -ne 'ok' }) {
             [pscustomobject]@{ Theme = $g.Name; Label = $r.Label; State = $r.State; Detail = $r.Detail; Date = [datetime]$last }
@@ -19257,7 +19263,7 @@ th{background:#f6f6f8} .c{display:inline-block;border-radius:9px;padding:1px 8px
     [void]$sb.Append('<h2>Ce qui a été fait</h2>')
     if ($works.Count) {
         [void]$sb.Append('<table><tr><th>Heure</th><th>Action</th><th>Résultat</th><th>État</th></tr>')
-        foreach ($w in $works) { [void]$sb.Append("<tr><td>$('{0:HH:mm}' -f [datetime]$w.Date)</td><td>$(& $h $w.Element)</td><td>$(& $h $w.Resultat)</td><td>$(& $chip $(if ($w.Etat -eq 'OK') { 'ok' } else { 'err' }))</td></tr>") }
+        foreach ($w in $works) { [void]$sb.Append("<tr><td>$('{0:HH:mm}' -f [datetime]$w.Date)</td><td>$(& $h $w.Element)</td><td>$(& $h $w.Resultat)</td><td>$(& $chip $(if ($w.Etat -eq 'OK') { 'ok' } else { 'err' }))</td></tr>") }   # controle-ok : lignes déjà filtrées (Get-DiagHistoryRows, journal)
         [void]$sb.Append('</table>')
     }
     else { [void]$sb.Append('<p>Analyse seulement : aucune correction appliquée.</p>') }
@@ -20158,12 +20164,12 @@ function Invoke-EndOfIntervention {
 }
 
 # --- Rapport par mail : brouillon Outlook avec pièce jointe ; sans Outlook, messagerie par défaut (pièce à joindre à la main).
-function Format-ReportMailBody([string]$Problem, $Progress, [int]$Works, [int]$Remaining, [string]$Intervention) {
+function Format-ReportMailBody([string]$Problem, $sante, [int]$Works, [int]$Remaining, [string]$Intervention) {
     $lines = @('Bonjour,', '', "Vous trouverez ci-joint le rapport de notre intervention sur le poste $env:COMPUTERNAME.")   # une seule ligne (la virgule passe avant +)
     if ($Intervention) { $lines += $Intervention }
     $lines += ''
     if ($Problem) { $lines += "Problème signalé : $Problem" }
-    $lines += "Santé du poste selon le diagnostic : $($Progress.Now) / 100 (au début : $($Progress.First) / 100)."
+    $lines += "Santé du poste selon le diagnostic : $($sante.Now) / 100 (au début : $($sante.First) / 100)."
     $lines += $(if ($Works) { "$Works action(s) réalisée(s), détaillée(s) dans le rapport." } else { 'Analyse seulement : aucune correction appliquée.' })
     $lines += $(if ($Remaining) { "$Remaining point(s) restent à surveiller, listés dans le rapport." } else { 'Tous les points analysés sont en ordre.' })
     $lines += @('', 'Cordialement,')
@@ -20266,7 +20272,7 @@ function ConvertTo-InventoryHtml($Inv) {
                         'Windows' = "$($Inv.Os) (installé le $($Inv.OsInstalled))"; 'Réseau' = ($Inv.Nics -join ' / ') }
     $sb = New-Object Text.StringBuilder
     [void]$sb.Append("<!DOCTYPE html><html lang=`"fr`"><head><meta charset=`"utf-8`"><title>Inventaire · $(& $h $Inv.Pc)</title><style>body{font-family:Segoe UI,Arial,sans-serif;color:#1d1d22;margin:32px auto;max-width:980px;padding:0 20px} h1{font-size:24px} h2{font-size:15px;text-transform:uppercase;color:#0067C0;border-bottom:2px solid #0067C0;padding-bottom:4px;margin-top:26px} table{border-collapse:collapse;width:100%;font-size:13px} td,th{border-bottom:1px solid #eee;padding:5px 8px;text-align:left;vertical-align:top} th{background:#f6f6f8} .meta{color:#666;font-size:13px} .up{color:#8a5d00;font-weight:600}</style></head><body>")
-    [void]$sb.Append("<div class=`"meta`">$(& $h $Brand.Name.ToUpper())</div><h1>Inventaire du poste $(& $h $Inv.Pc)</h1><div class=`"meta`">Relevé du $('{0:dd/MM/yyyy à HH:mm}' -f [datetime]$Inv.Date)</div><h2>Matériel et système</h2><table>")
+    [void]$sb.Append("<div class=`"meta`">$(& $h $Brand.Name.ToUpper())</div><h1>Inventaire du poste $(& $h $Inv.Pc)</h1><div class=`"meta`">Relevé du $('{0:dd/MM/yyyy à HH:mm}' -f [datetime]$Inv.Date)</div><h2>Matériel et système</h2><table>")   # controle-ok : relevé fait à l'instant, en mémoire
     foreach ($k in $rows.Keys) { [void]$sb.Append("<tr><th style=`"width:24%`">$(& $h $k)</th><td>$(& $h $rows[$k])</td></tr>") }
     if ($warranty) { [void]$sb.Append("<tr><th>Garantie</th><td><a href=`"$(& $h $warranty)`">Voir la garantie chez le constructeur</a></td></tr>") }
     [void]$sb.Append('</table>')
@@ -20389,7 +20395,7 @@ function Save-SessionBaseline([switch]$Force) {
         New-Item -ItemType Directory -Path (Split-Path $BaselineFile) -Force -ErrorAction Stop | Out-Null
         $out = [ordered]@{ Date = $m.Date.ToString('o'); Pc = $m.Pc; FreeGB = $m.FreeGB; StartupCount = $m.StartupCount; BootSeconds = $m.BootSeconds
                            BootDate = if ($m.BootDate) { $m.BootDate.ToString('o') } else { $null } }
-        [IO.File]::WriteAllText($BaselineFile, ($out | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding $false))
+        Write-StateFile $BaselineFile ($out | ConvertTo-Json -Compress)
         Write-Log ("Mesures de départ : {0} Go libres, {1} programme(s) au démarrage{2}." -f $m.FreeGB, $m.StartupCount, $(if ($m.BootSeconds) { ", démarrage en $(Format-Duration $m.BootSeconds)" }))
     }
     catch { Write-Log "Mesures de départ non enregistrées (gardées pour cette fenêtre) : $($_.Exception.Message)" 'WARN' }
@@ -20397,12 +20403,12 @@ function Save-SessionBaseline([switch]$Force) {
 
 # --- Avant / après ----------------------------------------------------------------------------------------------
 # Lignes du bilan : Label, Before, After, Delta (texte), Better ($true, $false ou $null si inchangé).
-function Measure-BeforeAfter($Before, $Now, $Progress) {
+function Measure-BeforeAfter($Before, $Now, $sante) {
     $rows = New-Object System.Collections.ArrayList
     $add = { param($l, $b, $a, $d, $better) [void]$rows.Add([pscustomobject]@{ Label = $l; Before = $b; After = $a; Delta = $d; Better = $better }) }
-    if ($Progress -and $null -ne $Progress.First) {
-        $d = [int]$Progress.Now - [int]$Progress.First
-        if ($d) { & $add 'Santé du poste' "$($Progress.First) / 100" "$($Progress.Now) / 100" ('{0:+0;-0} points' -f $d) ($d -gt 0) }
+    if ($sante -and $null -ne $sante.First) {
+        $d = [int]$sante.Now - [int]$sante.First
+        if ($d) { & $add 'Santé du poste' "$($sante.First) / 100" "$($sante.Now) / 100" ('{0:+0;-0} points' -f $d) ($d -gt 0) }
     }
     if ($Before -and $null -ne $Before.FreeGB -and $null -ne $Now.FreeGB) {
         $d = [math]::Round($Now.FreeGB - $Before.FreeGB, 1)
@@ -20417,7 +20423,7 @@ function Measure-BeforeAfter($Before, $Now, $Progress) {
         $pct = [math]::Round(100 * $d / $Before.BootSeconds)
         & $add 'Durée du démarrage de Windows' (Format-Duration $Before.BootSeconds) (Format-Duration $Now.BootSeconds) $(if ($pct) { '{0:+0;-0} %' -f $pct } else { 'inchangée' }) $(if ($pct) { $d -lt 0 } else { $null })
     }
-    if ($Progress -and @($Progress.Fixed).Count) { & $add 'Problèmes réglés' '' "$(@($Progress.Fixed).Count)" '' $true }
+    if ($sante -and @($sante.Fixed).Count) { & $add 'Problèmes réglés' '' "$(@($sante.Fixed).Count)" '' $true }
     @($rows)
 }
 
@@ -20479,7 +20485,8 @@ function Get-MonthlyTimeSaved([datetime]$When = (Get-Date)) {
     foreach ($f in $GainsFiles | Where-Object { Test-Path -LiteralPath $_ }) {
         foreach ($r in @(Import-Csv -LiteralPath $f -Delimiter ';' -Encoding UTF8 -ErrorAction SilentlyContinue)) {
             $d = [datetime]::MinValue
-            if ($seen.ContainsKey($r.Session) -or -not [datetime]::TryParse("$($r.Date)", [ref]$d) -or $d.Year -ne $When.Year -or $d.Month -ne $When.Month) { continue }
+            if ($seen.ContainsKey($r.Session) -or -not [datetime]::TryParse("$($r.Date)", [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$d) -or
+                "$($r.MinutesManuelles)" -notmatch '^\d{1,6}$' -or "$($r.MinutesOutil)" -notmatch '^\d{1,6}$' -or $d.Year -ne $When.Year -or $d.Month -ne $When.Month) { continue }
             $seen[$r.Session] = $true
             $total += [math]::Max(0, [int]$r.MinutesManuelles - [int]$r.MinutesOutil)
         }
@@ -20490,14 +20497,14 @@ function Get-MonthlyTimeSaved([datetime]$When = (Get-Date)) {
 # Bilan de la séance en cours : mesures, avant / après, temps gagné (enregistré), cumul du mois.
 function Get-InterventionBalance {
     $now = @(Invoke-InBackground -Functions 'Get-StartupCount', 'Get-LastBootMeasure', 'Get-PosteMetrics' -Variables @{} -Script { Get-PosteMetrics })[0]
-    $progress = if ($script:DiagResults.Count) { Measure-DiagProgress $script:DiagFirst $script:DiagResults } else { $null }
+    $sante = if ($script:DiagResults.Count) { Measure-DiagProgress $script:DiagFirst $script:DiagResults } else { $null }
     # Intervention commencée aux mesures de départ (gardées à travers les redémarrages), sinon à l'ouverture de l'outil.
     $since = if ($script:SessionBaseline) { $script:SessionBaseline.Date } else { $script:DiagSessionStart }
     $works = @(Get-JournalEntries | Where-Object { $_.Date -match '^\d{4}-' -and [datetime]$_.Date -ge $since })
     $saved = Measure-TimeSaved $works $script:DiagResults.Count
     try { Save-TimeSaved $saved $since $script:TicketNumber } catch { Write-Log "Temps gagné non enregistré : $($_.Exception.Message)" 'WARN' }
     try { Save-CurrentVisit $since $(if ($now) { $now.FreeGB }) } catch { Write-Log "Visite non notée : $($_.Exception.Message)" 'WARN' }
-    [pscustomobject]@{ Rows = @(Measure-BeforeAfter $script:SessionBaseline $now $progress); Saved = $saved; Month = Get-MonthlyTimeSaved }
+    [pscustomobject]@{ Rows = @(Measure-BeforeAfter $script:SessionBaseline $now $sante); Saved = $saved; Month = Get-MonthlyTimeSaved }
 }
 
 function ConvertTo-TimeSavedHtml($Balance) {
@@ -20781,16 +20788,18 @@ function Compare-WithSnapshot {
     if (-not $last) { Show-Toast 'Aucune photo du système : en prendre une avant de corriger' 'info'; return }
     $old = Read-SnapshotFile $last.FullName
     if (-not $old) { return }
+    $when = [datetime]::MinValue
+    if (-not [datetime]::TryParse("$($old.Date)", [Globalization.CultureInfo]::InvariantCulture, 'RoundtripKind', [ref]$when)) { Show-Toast 'Photo du système abîmée : en prendre une nouvelle' 'err'; Write-Log "Photo du système illisible (date) : $($last.FullName)" 'WARN'; return }
     if ($script:DiagBusy) { return }
     $script:DiagBusy = 'Snapshot'; $StatusText.Text = 'Comparaison avec la photo du système…'
     try { $now = Get-SnapshotNow } finally { $script:DiagBusy = $null; $StatusText.Text = '' }
     if (-not $now) { Show-Toast 'Comparaison impossible' 'err'; return }
     $changes = @(Compare-SystemSnapshot $old $now)
-    $script:SnapshotDiff = @{ Since = [datetime]$old.Date; Changes = $changes }
-    Write-Log ("Photo du système du {0:dd/MM/yyyy à HH:mm} comparée : {1} changement(s)." -f [datetime]$old.Date, $changes.Count)
+    $script:SnapshotDiff = @{ Since = $when; Changes = $changes }
+    Write-Log ("Photo du système du {0:dd/MM/yyyy à HH:mm} comparée : {1} changement(s)." -f $when, $changes.Count)
     foreach ($c in $changes | Select-Object -First 60) { Write-Log "  $($c.Category) · $($c.Name) : $($c.Change)$(if ($c.Before -or $c.After) { " ($($c.Before) → $($c.After))" })" }
     $sum = ($changes | Group-Object Category | ForEach-Object { "$($_.Name) : $($_.Count)" }) -join "`n"
-    [void](Show-XMessage ("Depuis la photo du {0:dd/MM/yyyy à HH:mm} : {1} changement(s).`n`n{2}`n`nDétail dans le journal et dans le rapport pour le client." -f [datetime]$old.Date, $changes.Count, $(if ($sum) { $sum } else { 'Rien n''a changé.' })) 'XPhare · Photo du système' 'OK' 'Information')
+    [void](Show-XMessage ("Depuis la photo du {0:dd/MM/yyyy à HH:mm} : {1} changement(s).`n`n{2}`n`nDétail dans le journal et dans le rapport pour le client." -f $when, $changes.Count, $(if ($sum) { $sum } else { 'Rien n''a changé.' })) 'XPhare · Photo du système' 'OK' 'Information')
 }
 
 # --- Corrections sur un autre poste (après « Analyser un autre poste ») : mêmes corrections que « au prochain
@@ -21261,7 +21270,7 @@ function Save-CatalogTable($State) {
     try {
         $text = ConvertTo-CatalogText $State.Doc @(Get-CatalogTableRows $State.Table)
         Copy-Item -LiteralPath $CatalogFile -Destination "$CatalogFile.bak" -Force -ErrorAction Stop
-        [IO.File]::WriteAllText($CatalogFile, $text, (New-Object Text.UTF8Encoding $true))
+        Write-StateFile $CatalogFile $text -Bom
         $State.Doc = Read-CatalogDocument $CatalogFile
         # Lignes relues : chacune retient sa nouvelle place dans le fichier (les ajouts ne sont plus « nouveaux »).
         $State.Table.Rows.Clear()
@@ -22489,7 +22498,7 @@ function Get-GlpiTokens {
     $script:GlpiTokens = @{ App = $app.Trim(); User = $user.Trim() }
     $pass = Read-SecretInput 'Pour ne plus les saisir, choisir une phrase secrète (12 caractères au moins) : les jetons seront enregistrés chiffrés sur la clé. Annuler : gardés seulement pour cette séance.' 'XPhare · GLPI · enregistrer'
     if ($pass -and $pass.Length -ge 12) {
-        try { [IO.File]::WriteAllText($GlpiSecretFile, (Protect-TextWithPassphrase (@{ App = $script:GlpiTokens.App; User = $script:GlpiTokens.User } | ConvertTo-Json -Compress) $pass)); Write-Log "Jetons GLPI enregistrés chiffrés : $GlpiSecretFile" }
+        try { Write-StateFile $GlpiSecretFile (Protect-TextWithPassphrase (@{ App = $script:GlpiTokens.App; User = $script:GlpiTokens.User } | ConvertTo-Json -Compress) $pass); Write-Log "Jetons GLPI enregistrés chiffrés : $GlpiSecretFile" }
         catch { Write-Log "Jetons GLPI non enregistrés : $($_.Exception.Message)" 'WARN' }
     }
     elseif ($pass) { Show-Toast 'Phrase trop courte : jetons gardés pour cette séance seulement' 'warn' }
@@ -22654,7 +22663,7 @@ function Export-BasketList {
     try {
         New-Item -ItemType Directory -Path $BasketListDir -Force -ErrorAction Stop | Out-Null
         $state = [ordered]@{ Created = (Get-Date).ToString('o'); Name = $name; Items = @($queue | ForEach-Object { Get-ItemKey $_ }) }
-        [IO.File]::WriteAllText($file, ($state | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+        Write-StateFile $file ($state | ConvertTo-Json)
         Write-Log "Liste de logiciels enregistrée : $file ($($queue.Count) élément(s))"
         Show-Toast "Liste « $name » enregistrée · $($queue.Count) élément(s)"
     }
@@ -23448,10 +23457,10 @@ function Update-DiagSearchResults {
 
 # Export des résultats (inspiré des collecteurs TSSv2 / TechSup) : un JSON lisible par un outil de ticket ou un script.
 function Export-DiagJson {
-    $progress = Measure-DiagProgress $script:DiagFirst $script:DiagResults
+    $sante = Measure-DiagProgress $script:DiagFirst $script:DiagResults
     $data = [ordered]@{
         Outil = "XPhare $ToolVersion"; Poste = $env:COMPUTERNAME; Client = "$(@((Get-CatalogContext).Domains) | Select-Object -First 1)"; Date = (Get-Date).ToString('s'); Windows = (Get-PosteContext).Os; Modele = (Get-PosteContext).Model
-        Score = $progress.Now; ScoreDebut = $progress.First; Probleme = Get-DiagProblemText
+        Score = $sante.Now; ScoreDebut = $sante.First; Probleme = Get-DiagProblemText
         Ticket = $script:TicketNumber; Debut = $script:DiagSessionStart.ToString('s'); Duree = Format-InterventionDuration $script:DiagSessionStart (Get-Date)
         Verifications = @($script:EndChecks | ForEach-Object { [ordered]@{ Texte = $_.Text; Fait = [bool]$_.Done } })
         Themes = @(foreach ($k in $script:DiagResults.Keys) {
@@ -24446,7 +24455,9 @@ function Get-ServerWatchLast {
     $doc = try { Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $null }
     if (-not $doc -or -not $doc.Date) { return $null }
     $bad = @(foreach ($t in @($doc.Themes)) { foreach ($p in @($t.Points)) { if ($p -and $p.Etat -ne 'ok') { [pscustomobject]@{ Theme = "$($t.Libelle)"; Label = "$($p.Libelle)"; State = "$($p.Etat)"; Detail = "$($p.Detail)" } } } })
-    [pscustomobject]@{ Date = [datetime]$doc.Date; File = $f.FullName; Bad = $bad; Err = @($bad | Where-Object State -eq 'err').Count; Warn = @($bad | Where-Object State -eq 'warn').Count }
+    $when = [datetime]::MinValue
+    if (-not [datetime]::TryParse("$($doc.Date)", [Globalization.CultureInfo]::InvariantCulture, 'RoundtripKind', [ref]$when)) { return $null }
+    [pscustomobject]@{ Date = $when; File = $f.FullName; Bad = $bad; Err = @($bad | Where-Object State -eq 'err').Count; Warn = @($bad | Where-Object State -eq 'warn').Count }
 }
 
 # État de la surveillance : tâche (lisible en administrateur), version du script installé, dernier résultat, copie vers le parc.
@@ -26169,7 +26180,7 @@ $Window.Add_ContentRendered({
     try { Invoke-ShareUpdateCheck } catch { Write-Log "Mise à jour depuis le dossier commun non vérifiée : $($_.Exception.Message)" 'WARN' }
     # Version plus récente publiée en ligne (GitHub) : au plus une vérification par jour, installation en un clic.
     try { Invoke-OnlineUpdateCheck } catch { Write-Log "Mise à jour en ligne non vérifiée : $($_.Exception.Message)" 'WARN' }
-    try { Save-DiskMeasure } catch { }
+    try { Save-DiskMeasure } catch { Write-Log "Mesure de la place libre non enregistrée : $($_.Exception.Message)" 'WARN' }
     # Mesures de départ de l'intervention (avant / après du rapport) : prises une fois, gardées 24 h.
     try { Save-SessionBaseline } catch { Write-Log "Mesures de départ non prises : $($_.Exception.Message)" 'WARN' }
     # Ce que l'outil sait de ce poste et de ce client (dernier passage, ce qui revient souvent).

@@ -83,9 +83,9 @@ $tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | ForEach-Object {
     [pscustomobject]@{ Task = $t; Paths = @($p | Where-Object { $_ }); Args = $targs; Off = ("$($t.State)" -eq 'Disabled') } })
 $runs = @(foreach ($k in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'Registry::HKEY_USERS\*\Software\Microsoft\Windows\CurrentVersion\Run') {
     foreach ($item in @(Get-ItemProperty $k -ErrorAction SilentlyContinue)) { foreach ($p in $item.PSObject.Properties | Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' }) { [Environment]::ExpandEnvironmentVariables("$($p.Value)").ToLower() } } })
-$shell = New-Object -ComObject WScript.Shell
+$wshell = New-Object -ComObject WScript.Shell
 $links = @(@(foreach ($d in "$env:ProgramData\Microsoft\Windows\Start Menu", "$env:APPDATA\Microsoft\Windows\Start Menu", "$env:PUBLIC\Desktop", [Environment]::GetFolderPath('Desktop')) {
-    Get-ChildItem -LiteralPath $d -Filter *.lnk -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { try { $l = $shell.CreateShortcut($_.FullName).TargetPath; if (& $exists $l) { & $norm $l } } catch { } } }) | Where-Object { $_ })
+    Get-ChildItem -LiteralPath $d -Filter *.lnk -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { try { $l = $wshell.CreateShortcut($_.FullName).TargetPath; if (& $exists $l) { & $norm $l } } catch { } } }) | Where-Object { $_ })
 
 # Raison pour laquelle un dossier n'est pas libre, ou $null.
 function Get-BusyReason([string]$Folder) {

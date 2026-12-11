@@ -346,8 +346,8 @@ function Start-Resume {
     }
     $text = if ($s.Startup) { "Démarrage XPhare · tour $round sur $StartupMaxRounds : la préparation continue après le redémarrage." }
             elseif ([int]$s.Loop -gt 0) { "Mises à jour · passage $([int]$s.Loop) sur $UpdateLoopMax : elles continuent après le redémarrage." }
-            elseif ($s.Running) { "Le panier lancé le $(([datetime]$s.Created).ToString('dd/MM à HH:mm')) par $($s.By) a été interrompu avant la fin (redémarrage du poste ?)." }
-            else { "Reprise de la préparation après redémarrage (enregistrée le $(([datetime]$s.Created).ToString('dd/MM à HH:mm')) par $($s.By))." }
+            elseif ($s.Running) { "Le panier lancé le $($created.ToString('dd/MM à HH:mm')) par $($s.By) a été interrompu avant la fin (redémarrage du poste ?)." }
+            else { "Reprise de la préparation après redémarrage (enregistrée le $($created.ToString('dd/MM à HH:mm')) par $($s.By))." }
     if ($items.Count) { $text += "`n`nÀ relancer :`n" + (($items | ForEach-Object { "•  $($_.Name)" }) -join "`n") }
     if ($missing) { $text += "`n`n$missing élément(s) introuvable(s) dans $Root." }
     $text += "`n`nOui : reprendre maintenant`nNon : plus tard (redemandé au prochain lancement)`nAnnuler : abandonner la reprise"

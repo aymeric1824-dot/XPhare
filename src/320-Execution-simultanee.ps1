@@ -63,7 +63,7 @@ function Start-Lane([string]$Name, $Items, $Queue, $Shared) {
     $ps = [powershell]::Create()
     $ps.Runspace = $rs
     [void]$ps.AddScript({
-        $StatusText = New-Object psobject
+        $StatusText = New-Object psobject   # controle-ok : file à part, sans fenêtre : remplaçant voulu
         Add-Member -InputObject $StatusText -MemberType ScriptProperty -Name Text -Value { '' } -SecondValue { param($v) $UiQueue.Enqueue(@('status', "$v")) }
         $Actions = @{}; foreach ($k in $ActionSource.Keys) { $Actions[$k] = [scriptblock]::Create($ActionSource[$k]) }
         $SystemActions = [ordered]@{}

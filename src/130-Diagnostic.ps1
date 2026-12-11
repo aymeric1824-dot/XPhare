@@ -3,13 +3,13 @@
 # Detail, et Fix (clé de $DiagFixes) quand une correction en un clic existe. Lancées en arrière-plan.
 
 # Événements récents d'un journal Windows. Un fournisseur à la fois : un nom absent du poste ferait échouer la requête entière.
-# Événements du pilote disque (« \Device\HarddiskN\… ») des disques encore branchés seulement ; liste des disques
-# inconnue (droits) : tout est gardé.
-function Select-PresentDiskEvents($Events, [int[]]$Present) {
-    if (-not $Present) { return @($Events) }
-    @($Events | Where-Object { -not ("$($_.Message)" -match 'Harddisk(\d+)') -or $Present -contains [int]$Matches[1] })
-}
-
+# Événements du pilote disque (« \Device\HarddiskN\… ») des disques encore branchés seulement ; liste des disques
+# inconnue (droits) : tout est gardé.
+function Select-PresentDiskEvents($Events, [int[]]$Present) {
+    if (-not $Present) { return @($Events) }
+    @($Events | Where-Object { -not ("$($_.Message)" -match 'Harddisk(\d+)') -or $Present -contains [int]$Matches[1] })
+}
+
 function Get-DiagEvents([string]$Log, [string[]]$Provider, [int[]]$Id, [int]$Days = 30, [int[]]$Level) {
     $out = @()
     # Sans fournisseur : une seule requête (« '' », pas $null : une boucle sur $null ne s'exécute pas).
@@ -557,26 +557,26 @@ public static class XPharePerfInfo {
         if ($reserved -gt 1.5) { $notes += 'beaucoup de mémoire réservée au matériel : carte graphique intégrée (réglage du BIOS) ou barrette mal reconnue' }
         if ($commit -gt 0.9) { $notes += 'mémoire virtuelle presque pleine : fichier d''échange trop petit ou désactivé' }
         if ($sessions -gt 1) { $notes += "$sessions sessions ouvertes sur le poste : les programmes des autres comptes occupent aussi la mémoire (les fermer ou déconnecter)" }
-        # 8 Go ou moins et mémoire demandée au-delà : conseil d'extension, avec ce qu'il faut acheter (emplacements, type, format).
-        $demand = & $gb $pi.CommitTotal
-        if ($installed -gt 0 -and $installed -le 8.5 -and ($used -gt 0.8 -or $demand -gt $installed * 0.95)) {
-            $mods = @(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue)
-            $arr = @(Get-CimInstance Win32_PhysicalMemoryArray -ErrorAction SilentlyContinue | Where-Object { $_.Use -eq 3 -or -not $_.Use })
-            $slots = ($arr | Measure-Object MemoryDevices -Sum).Sum
-            $maxGb = ($arr | Measure-Object MaxCapacityEx -Sum).Sum / 1MB
-            $type = switch (@($mods | ForEach-Object SMBIOSMemoryType)[0]) { 24 { 'DDR3' } 26 { 'DDR4' } 34 { 'DDR5' } 35 { 'LPDDR5' } 30 { 'LPDDR4' } default { 'même type que l''existante' } }
-            $form = switch (@($mods | ForEach-Object FormFactor)[0]) { 12 { 'SO-DIMM (portable)' } 8 { 'DIMM (fixe)' } default { '' } }
-            $speed = @($mods | ForEach-Object { if ($_.ConfiguredClockSpeed) { $_.ConfiguredClockSpeed } else { $_.Speed } } | Where-Object { $_ })[0]
-            $free = if ($slots) { [math]::Max(0, $slots - $mods.Count) } else { $null }
-            $soldered = $type -like 'LP*'
-            $how = if ($soldered) { 'mémoire soudée (LPDDR) : pas d''extension possible, alléger le démarrage ou changer de PC' }
-                   elseif ($free) { "ajouter une barrette : $free emplacement(s) libre(s) sur $slots · $type$(if ($speed) { " $speed MHz" })$(if ($form) { " $form" }) · 16 Go au total conseillés" }
-                   elseif ($slots) { "emplacements pleins ($slots) : remplacer par des barrettes plus grandes · $type$(if ($speed) { " $speed MHz" })$(if ($form) { " $form" })$(if ($maxGb -ge 16) { " · jusqu'à $([int]$maxGb) Go" })" }
-                   else { "ajouter de la mémoire · $type$(if ($speed) { " $speed MHz" })$(if ($form) { " $form" })" }
-            & $add 'Mémoire installée insuffisante' 'warn' ('{0:N0} Go installés pour {1:N1} Go demandés par Windows et les logiciels · {2}' -f $installed, $demand, $how)
-            $rows[$rows.Count - 1] | Add-Member -NotePropertyName Manual -NotePropertyValue $true -Force
-            $rows[$rows.Count - 1] | Add-Member -NotePropertyName Solution -NotePropertyValue "proposer au client une extension de mémoire : $how. En attendant : « Programmes au démarrage » et « Réglages légers »." -Force
-        }
+        # 8 Go ou moins et mémoire demandée au-delà : conseil d'extension, avec ce qu'il faut acheter (emplacements, type, format).
+        $demand = & $gb $pi.CommitTotal
+        if ($installed -gt 0 -and $installed -le 8.5 -and ($used -gt 0.8 -or $demand -gt $installed * 0.95)) {
+            $mods = @(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue)
+            $arr = @(Get-CimInstance Win32_PhysicalMemoryArray -ErrorAction SilentlyContinue | Where-Object { $_.Use -eq 3 -or -not $_.Use })
+            $slots = ($arr | Measure-Object MemoryDevices -Sum).Sum
+            $maxGb = ($arr | Measure-Object MaxCapacityEx -Sum).Sum / 1MB
+            $type = switch (@($mods | ForEach-Object SMBIOSMemoryType)[0]) { 24 { 'DDR3' } 26 { 'DDR4' } 34 { 'DDR5' } 35 { 'LPDDR5' } 30 { 'LPDDR4' } default { 'même type que l''existante' } }
+            $form = switch (@($mods | ForEach-Object FormFactor)[0]) { 12 { 'SO-DIMM (portable)' } 8 { 'DIMM (fixe)' } default { '' } }
+            $speed = @($mods | ForEach-Object { if ($_.ConfiguredClockSpeed) { $_.ConfiguredClockSpeed } else { $_.Speed } } | Where-Object { $_ })[0]
+            $free = if ($slots) { [math]::Max(0, $slots - $mods.Count) } else { $null }
+            $soldered = $type -like 'LP*'
+            $how = if ($soldered) { 'mémoire soudée (LPDDR) : pas d''extension possible, alléger le démarrage ou changer de PC' }
+                   elseif ($free) { "ajouter une barrette : $free emplacement(s) libre(s) sur $slots · $type$(if ($speed) { " $speed MHz" })$(if ($form) { " $form" }) · 16 Go au total conseillés" }
+                   elseif ($slots) { "emplacements pleins ($slots) : remplacer par des barrettes plus grandes · $type$(if ($speed) { " $speed MHz" })$(if ($form) { " $form" })$(if ($maxGb -ge 16) { " · jusqu'à $([int]$maxGb) Go" })" }
+                   else { "ajouter de la mémoire · $type$(if ($speed) { " $speed MHz" })$(if ($form) { " $form" })" }
+            & $add 'Mémoire installée insuffisante' 'warn' ('{0:N0} Go installés pour {1:N1} Go demandés par Windows et les logiciels · {2}' -f $installed, $demand, $how)
+            $rows[$rows.Count - 1] | Add-Member -NotePropertyName Manual -NotePropertyValue $true -Force
+            $rows[$rows.Count - 1] | Add-Member -NotePropertyName Solution -NotePropertyValue "proposer au client une extension de mémoire : $how. En attendant : « Programmes au démarrage » et « Réglages légers »." -Force
+        }
         & $add 'Répartition de la mémoire' $(if ($nonpaged -gt 1.5 -or $commit -gt 0.95) { 'err' } elseif ($notes.Count) { 'warn' } else { 'ok' }) (
             ('≈ {0:N1} Go programmes et services · {1:N1} Go compressée · {2:N1} Go noyau et pilotes (dont {3:N2} Go non paginée) · {4:N1} Go libre ou en cache{5} · mémoire virtuelle {6:P0}' -f
                 $apps, $compressed, ($paged + $nonpaged), $nonpaged, $avail, $(if ($reserved -gt 0.05) { ' · {0:N1} Go réservée au matériel' -f $reserved }), $commit) +

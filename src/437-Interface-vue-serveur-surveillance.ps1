@@ -146,7 +146,9 @@ function Get-ServerWatchLast {
     $doc = try { Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $null }
     if (-not $doc -or -not $doc.Date) { return $null }
     $bad = @(foreach ($t in @($doc.Themes)) { foreach ($p in @($t.Points)) { if ($p -and $p.Etat -ne 'ok') { [pscustomobject]@{ Theme = "$($t.Libelle)"; Label = "$($p.Libelle)"; State = "$($p.Etat)"; Detail = "$($p.Detail)" } } } })
-    [pscustomobject]@{ Date = [datetime]$doc.Date; File = $f.FullName; Bad = $bad; Err = @($bad | Where-Object State -eq 'err').Count; Warn = @($bad | Where-Object State -eq 'warn').Count }
+    $when = [datetime]::MinValue
+    if (-not [datetime]::TryParse("$($doc.Date)", [Globalization.CultureInfo]::InvariantCulture, 'RoundtripKind', [ref]$when)) { return $null }
+    [pscustomobject]@{ Date = $when; File = $f.FullName; Bad = $bad; Err = @($bad | Where-Object State -eq 'err').Count; Warn = @($bad | Where-Object State -eq 'warn').Count }
 }
 
 # État de la surveillance : tâche (lisible en administrateur), version du script installé, dernier résultat, copie vers le parc.

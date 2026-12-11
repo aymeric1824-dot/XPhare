@@ -508,7 +508,7 @@ function Get-DiagUpdates {
         & $add 'Dernière recherche et installation' $(if ($sDays -gt 14 -or $iDays -gt 60) { 'err' } elseif ($sDays -gt 7 -or $iDays -gt 35) { 'warn' } else { 'ok' }) (
             'recherche réussie {0} · installation réussie {1}' -f $(if ($search) { '{0:dd/MM/yyyy}' -f $search } else { 'jamais' }), $(if ($inst) { '{0:dd/MM/yyyy}' -f $inst } else { 'jamais' }))
     }
-    catch { }
+    catch { & $add 'Dernière recherche et installation' 'warn' "Illisible : Windows Update ne répond pas ($($_.Exception.Message))" 'WuReset' }
 
     # Historique : échecs des 60 derniers jours, sans ceux réinstallés avec succès depuis.
     try {

@@ -1,8 +1,8 @@
 {
-    "version":  "2026.12.11.3",
+    "version":  "2026.12.11.4",
     "fichier":  "XPhare.ps1",
-    "sha256":  "3E0DFB104F0B86D4EF5103DBE91FC9D144B3628A0C9F30F1648E690C781DCF2E",
+    "sha256":  "B9DB1820B190DA6A9324322B65498A7BB6A9AC52614427ADB8963C7209F239E5",
     "date":  "2026-12-11",
     "signe":  false,
-    "notes":  "Plus d\u0027attente sans fin si Windows ne répond plus, administrateurs du poste toujours lus, historique et mise à jour protégés contre les coupures."
+    "notes":  "Fichiers d\u0027état et dates mieux protégés, contrôles illisibles maintenant signalés, vérification automatique du code avant chaque version."
 }

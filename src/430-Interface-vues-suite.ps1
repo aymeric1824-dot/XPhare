@@ -340,10 +340,10 @@ function Update-DiagSearchResults {
 
 # Export des résultats (inspiré des collecteurs TSSv2 / TechSup) : un JSON lisible par un outil de ticket ou un script.
 function Export-DiagJson {
-    $progress = Measure-DiagProgress $script:DiagFirst $script:DiagResults
+    $sante = Measure-DiagProgress $script:DiagFirst $script:DiagResults
     $data = [ordered]@{
         Outil = "XPhare $ToolVersion"; Poste = $env:COMPUTERNAME; Client = "$(@((Get-CatalogContext).Domains) | Select-Object -First 1)"; Date = (Get-Date).ToString('s'); Windows = (Get-PosteContext).Os; Modele = (Get-PosteContext).Model
-        Score = $progress.Now; ScoreDebut = $progress.First; Probleme = Get-DiagProblemText
+        Score = $sante.Now; ScoreDebut = $sante.First; Probleme = Get-DiagProblemText
         Ticket = $script:TicketNumber; Debut = $script:DiagSessionStart.ToString('s'); Duree = Format-InterventionDuration $script:DiagSessionStart (Get-Date)
         Verifications = @($script:EndChecks | ForEach-Object { [ordered]@{ Texte = $_.Text; Fait = [bool]$_.Done } })
         Themes = @(foreach ($k in $script:DiagResults.Keys) {

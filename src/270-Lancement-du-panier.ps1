@@ -204,7 +204,7 @@ function Save-PosteSnapshot([switch]$Force) {
         $snap = Invoke-InBackground -Functions 'Get-PosteSnapshot' -Variables @{} -Script { Get-PosteSnapshot }
         if (-not $snap -or -not @($snap.Apps).Count) { throw 'liste des logiciels illisible' }
         New-Item -ItemType Directory -Path (Split-Path $SnapshotFile) -Force -ErrorAction SilentlyContinue | Out-Null
-        [IO.File]::WriteAllText($SnapshotFile, ($snap | ConvertTo-Json -Depth 4 -Compress), (New-Object Text.UTF8Encoding $false))
+        Write-StateFile $SnapshotFile ($snap | ConvertTo-Json -Depth 4 -Compress)
         Grant-SessionAccess $SnapshotFile
         # Nouveau point de départ : le journal de l'intervention repart de zéro.
         Remove-Item -LiteralPath $JournalFile -Force -ErrorAction SilentlyContinue
@@ -234,7 +234,9 @@ function Get-SnapshotChanges {
         $rows += [pscustomobject]@{ Label = "$($kind[1]) retirés · $($removed.Count)"; State = 'ok'; Detail = $(if ($removed.Count) { $removed -join ' · ' } else { 'aucun' }) }
         $rows += [pscustomobject]@{ Label = "$($kind[1]) mis à jour · $($updated.Count)"; State = 'ok'; Detail = $(if ($updated.Count) { $updated -join ' · ' } else { 'aucun' }) }
     }
-    [pscustomobject]@{ Date = [datetime]$old.Date; Rows = $rows }
+    $when = [datetime]::MinValue
+    if (-not [datetime]::TryParse("$($old.Date)", [Globalization.CultureInfo]::InvariantCulture, 'RoundtripKind', [ref]$when)) { Write-Log "Instantané du poste ignoré : date illisible dans $SnapshotFile." 'WARN'; return }
+    [pscustomobject]@{ Date = $when; Rows = $rows }
 }
 
 # Journal de l'intervention : chaque élément terminé, quelle que soit la fenêtre (session ou administrateur),
@@ -287,7 +289,7 @@ function Add-DurationEntry($Item) {
             [IO.File]::AppendAllText($f, "$line`r`n", (New-Object Text.UTF8Encoding $false))
             if ((Get-Item -LiteralPath $f).Length -gt 400KB) {
                 $all = [IO.File]::ReadAllLines($f)
-                [IO.File]::WriteAllLines($f, @($all | Select-Object -Last $DurationKeep), (New-Object Text.UTF8Encoding $false))
+                Write-StateFile $f ((@($all | Select-Object -Last $DurationKeep) -join "`r`n") + "`r`n")
             }
             return
         } catch { }
